@@ -12,10 +12,13 @@
 // kept at most `max_inflight` deep, so a chunk's reads can run while the previous chunk computes.
 //
 // THE ROW CACHE IS NOT THE TABLE. It keeps rows this process has already fetched (90 bytes each, bounded,
-// clock eviction). Measured on the frozen corpus (bench/results/2026-09-23-ngram-io): 1M rows (~95 MB)
-// would serve up to ~82% of reads; within one long prompt 20-34% of rows recur. Capacity 0 disables it.
+// 8-way sets with CLOCK replacement). Measured on the frozen corpus (bench/results/2026-09-23-ngram-io): 1M rows
+// (~95 MB) would serve up to ~82% of reads; within one long prompt 20-34% of rows recur. Capacity 0 disables it.
+// --ple-ram (ple_ram.hpp) sizes it in bytes instead (`set_cache_bytes`), or puts the whole table in RAM in front
+// of it (`start_ram_table`).
 #pragma once
 
+#include "strata/ngram/ple_ram.hpp"
 #include "strata/platform/direct_file.hpp"
 
 #include <cstdint>
@@ -29,6 +32,7 @@ inline constexpr uint32_t PAGE = 4096;
 
 struct ReaderStats {
     uint64_t requests = 0;        ///< rows asked for
+    uint64_t ram_hits = 0;        ///< rows served from the whole table in RAM (--ple-ram full)
     uint64_t cache_hits = 0;      ///< rows served from the row cache
     uint64_t dedup_rows = 0;      ///< rows that shared a page already being read in the same ticket
     uint64_t reads = 0;           ///< SSD read requests issued
@@ -91,6 +95,19 @@ public:
     void reset_stats();
     uint64_t cache_capacity() const;
     uint64_t cache_size() const;
+    uint64_t cache_bytes() const;
+    bool cache_locked() const;
+
+    /// --ple-ram <N>GiB: the row cache sized in bytes instead of rows (it replaces the `cache_rows` cache of `open`),
+    /// locked in RAM when `lock`. False (and `note`) when the memory cannot be had; the reader then has no row cache.
+    bool set_cache_bytes(uint64_t bytes, bool lock, std::string& note);
+    /// --ple-ram full: copy the whole table into RAM in the background (PleRamTable, from its own handle on the file);
+    /// rows are served from it as its pieces land and read from the SSD until then. `piece_delay_us`: tests only;
+    /// `log`: one line on stderr when the copy is done.
+    bool start_ram_table(std::string& err, double piece_delay_us = 0, uint32_t piece = 16u << 20, bool lock = true,
+                         bool log = false);
+    /// The whole table in RAM, or nullptr (`start_ram_table` not called, or it failed).
+    const PleRamTable* ram_table() const;
 
 private:
     struct Impl;

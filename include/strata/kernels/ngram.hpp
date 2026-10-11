@@ -25,6 +25,11 @@
 #include <cstdint>
 #include <string>
 
+namespace strata::ngram {
+struct PleRamDecision;
+class PleReader;
+}  // namespace strata::ngram
+
 namespace strata::kernels {
 
 // ---- geometry, every value confirmed against the artifact (docs/gguf-metadata.txt) ----
@@ -215,9 +220,21 @@ public:
     /// Bytes actually touched since `open`, for the "how often is it not ready" measurement P2.S4 asks for.
     uint64_t bytes_read() const;
 
-    /// One line of reader statistics (Direct mode), e.g. for --stats. Empty in Mmap mode.
+    /// One line of reader statistics (Direct mode), e.g. for --stats: rows by tier (the whole table in RAM, the row
+    /// cache, the SSD), the reads and their latency. Empty in Mmap mode.
     std::string io_report() const;
     PleIo mode() const;
+
+    /// --ple-ram, decided once the expert arena is in place (strata/ngram/ple_ram.hpp): put the RAM tier `d` chose in
+    /// front of the direct reads - the row cache sized in bytes and locked, or the whole table copied into RAM in the
+    /// background (rows are read from the SSD until their part of it has landed). Direct mode only. False (and `note`
+    /// says why) when the table is not read direct or the memory cannot be had; `note` says what was done otherwise.
+    bool attach_ram(const strata::ngram::PleRamDecision& d, std::string& note, double piece_delay_us = 0, bool lock = true);
+    /// What the whole table takes in RAM (strata::ngram::ple_ram_full_bytes); 0 when it is not read direct.
+    uint64_t ram_full_bytes() const;
+    uint32_t row_bytes() const;
+    /// The direct reader (Direct mode), else nullptr.
+    const strata::ngram::PleReader* reader() const;
 
 private:
     struct Impl;

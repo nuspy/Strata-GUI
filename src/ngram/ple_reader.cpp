@@ -8,6 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -29,47 +30,6 @@ double ReaderStats::percentile(double q) const {
 namespace {
 
 constexpr size_t LATENCY_RING = 65536;
-constexpr uint32_t WAYS = 8;
-constexpr uint32_t EMPTY = 0xFFFFFFFFu;
-
-/// Set-associative row cache: 8 ways per set, round-robin replacement inside a set. Bounded by construction.
-struct RowCache {
-    uint64_t sets = 0;
-    uint32_t rb = ROW_BYTES;        // bytes per row
-    std::vector<uint32_t> keys;     // sets * WAYS
-    std::vector<uint8_t> data;      // sets * WAYS * rb
-    std::vector<uint8_t> next;      // per-set replacement pointer
-    uint64_t used = 0;
-
-    void init(uint64_t rows, uint32_t row_bytes = ROW_BYTES) {
-        sets = rows / WAYS;
-        rb = row_bytes;
-        keys.assign(sets * WAYS, EMPTY);
-        data.assign(sets * WAYS * rb, 0);
-        next.assign(sets, 0);
-        used = 0;
-    }
-    static uint64_t mix(uint32_t r) {
-        uint64_t x = r * 0x9E3779B97F4A7C15ull;
-        return x ^ (x >> 29);
-    }
-    const uint8_t* find(uint32_t row) const {
-        if (sets == 0) return nullptr;
-        const uint64_t s = mix(row) % sets;
-        for (uint32_t w = 0; w < WAYS; ++w)
-            if (keys[s * WAYS + w] == row) return &data[(s * WAYS + w) * rb];
-        return nullptr;
-    }
-    void insert(uint32_t row, const uint8_t* bytes) {
-        if (sets == 0 || find(row) != nullptr) return;
-        const uint64_t s = mix(row) % sets;
-        uint32_t w = next[s];
-        next[s] = (uint8_t) ((w + 1) % WAYS);
-        if (keys[s * WAYS + w] == EMPTY) ++used;
-        keys[s * WAYS + w] = row;
-        std::memcpy(&data[(s * WAYS + w) * rb], bytes, rb);
-    }
-};
 
 struct Use {
     uint32_t row;
@@ -109,7 +69,9 @@ struct PleReader::Impl {
     std::deque<Job> queue;                // not yet submitted
     std::unordered_map<uint32_t, TicketState> tickets;
     uint32_t next_ticket = 1;
-    RowCache cache;
+    ClockRowCache cache;                  // the row cache (8-way sets, CLOCK); --ple-ram <N>GiB sizes it in bytes
+    std::unique_ptr<PleRamTable> full;    // --ple-ram full: the whole table, filled in the background
+    std::string path;
     ReaderStats stats;
     size_t ring_pos = 0;
     double delay_us = 0;
@@ -181,6 +143,7 @@ struct PleReader::Impl {
     /// were asked for within the window (then the SSD may sleep; the next `issue` re-arms it).
     double keepalive_due(double now) const {
         if (keep_us <= 0 || !error.empty() || last_issue_us <= 0 || now - last_issue_us > keep_window_us) return -1;
+        if (full && full->ready()) return -1;    // the whole table is in RAM: no row needs the SSD
         return last_read_us + keep_us;
     }
 
@@ -241,7 +204,7 @@ struct PleReader::Impl {
         }
         for (const Use& u : j.uses) {
             std::memcpy(u.dst, buf + u.in_page, row_bytes);
-            cache.insert(u.row, buf + u.in_page);
+            if (!(full && full->row(u.row))) cache.insert(u.row, buf + u.in_page);   // the RAM table holds it now
         }
         auto it = tickets.find(j.ticket);
         if (it != tickets.end() && it->second.pending > 0) --it->second.pending;
@@ -353,7 +316,12 @@ bool PleReader::open(const std::string& path, uint64_t table_offset, uint64_t n_
     impl_->inflight.assign(max_inflight, Job{});
     impl_->free_slots.clear();
     for (uint32_t s = max_inflight; s-- > 0;) impl_->free_slots.push_back(s);
-    impl_->cache.init(cache_rows, row_bytes);
+    if (std::string note; !impl_->cache.init_rows(cache_rows, row_bytes, false, note)) {
+        err = "PleReader: " + note;
+        close();
+        return false;
+    }
+    impl_->path = path;
     impl_->error.clear();
     impl_->keep_us = 0;
     impl_->last_issue_us = impl_->last_read_us = 0;
@@ -409,7 +377,9 @@ void PleReader::close() {
     m.delayed.clear();
     m.inflight.clear();
     m.free_slots.clear();
-    m.cache.init(0);
+    m.full.reset();                                // stops its fill; no reader is left to read it
+    m.cache.reset();
+    m.path.clear();
     m.threaded = false;
     m.stop = false;
     m.keep_us = 0;
@@ -439,7 +409,14 @@ PleReader::Ticket PleReader::issue(const uint32_t* rows, size_t n, uint8_t* out_
             std::memset(dst, 0, rb);
             continue;
         }
-        if (const uint8_t* hit = m.cache.find(rows[i])) {
+        if (m.full) {                              // the whole table in RAM: an indexed read once its piece landed
+            if (const uint8_t* p = m.full->row(rows[i])) {
+                std::memcpy(dst, p, rb);
+                ++m.stats.ram_hits;
+                continue;
+            }
+        }
+        if (const uint8_t* hit = m.cache.lookup(rows[i])) {
             std::memcpy(dst, hit, rb);
             ++m.stats.cache_hits;
             continue;
@@ -542,7 +519,29 @@ void PleReader::reset_stats() {
     m.stats = ReaderStats{};
     m.ring_pos = 0;
 }
-uint64_t PleReader::cache_capacity() const { return impl_->cache.sets * WAYS; }
-uint64_t PleReader::cache_size() const { return impl_->cache.used; }
+uint64_t PleReader::cache_capacity() const { return impl_->cache.capacity(); }
+uint64_t PleReader::cache_size() const { return impl_->cache.size(); }
+uint64_t PleReader::cache_bytes() const { return impl_->cache.bytes(); }
+bool PleReader::cache_locked() const { return impl_->cache.locked(); }
+
+bool PleReader::set_cache_bytes(uint64_t bytes, bool lock, std::string& note) {
+    Impl& m = *impl_;
+    std::unique_lock<std::mutex> lk(m.mu, std::defer_lock);
+    if (m.threaded) lk.lock();                     // the worker inserts rows as their reads land
+    return m.cache.init_bytes(bytes, m.row_bytes, lock, note);
+}
+
+bool PleReader::start_ram_table(std::string& err, double piece_delay_us, uint32_t piece, bool lock, bool log) {
+    Impl& m = *impl_;
+    if (!m.file.is_open()) { err = "PleReader: not open"; return false; }
+    auto t = std::make_unique<PleRamTable>();
+    if (!t->start(m.path, m.table_offset, m.n_rows, m.row_bytes, err, piece, 8, piece_delay_us, lock, log)) return false;
+    std::unique_lock<std::mutex> lk(m.mu, std::defer_lock);
+    if (m.threaded) lk.lock();
+    m.full = std::move(t);
+    return true;
+}
+
+const PleRamTable* PleReader::ram_table() const { return impl_->full.get(); }
 
 }  // namespace strata::ngram

@@ -5,6 +5,7 @@
 #include "strata/artifact/gguf_reader.hpp"
 #include "strata/artifact/dequant.hpp"
 #include "strata/kernels/f16_bits.hpp"
+#include "strata/ngram/ple_ram.hpp"
 #include "strata/ngram/ple_reader.hpp"
 #include "strata/platform/memory.hpp"
 
@@ -221,6 +222,7 @@ struct PleTable::Impl {
     uint8_t prefetch_raw[kMaxPrefetch][PLE_N_HEADS * PLE_ROW_BYTES_MAX] = {};
     float scale = 1.0f;               // the FP8 table's one scale
     uint32_t rb = PLE_ROW_BYTES;      // bytes per row
+    uint64_t table_offset = 0;        // Direct mode: the file offset of row 0
     void decode(const uint8_t* row, float* out160) const { fmt->dequant(row, scale, out160); }
 };
 
@@ -326,6 +328,7 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         }
         impl_->reader.set_keepalive(io.keepalive_ms, io.keepalive_window_s);
         impl_->n_rows = n_rows;
+        impl_->table_offset = table_offset;
     }
     if (io.mode == PleIo::Mmap && io.lock && impl_->data != nullptr) {
 #if defined(_WIN32)
@@ -434,6 +437,7 @@ void PleTable::close() {
     impl_->fmt = &ple_format_info(PleFormat::IQ4_NL);
     impl_->scale = 1.0f;
     impl_->bytes_read = 0;
+    impl_->table_offset = 0;
 }
 
 bool PleTable::is_open() const { return impl_->data != nullptr || impl_->reader.is_open(); }
@@ -551,17 +555,68 @@ bool PleTable::gather_batch(const uint32_t* rows, size_t n_tokens, float* out, s
 
 void PleTable::set_injected_delay_us(double us) { impl_->reader.set_injected_delay_us(us); }
 
+uint32_t PleTable::row_bytes() const { return impl_->rb; }
+const strata::ngram::PleReader* PleTable::reader() const {
+    return impl_->mode == PleIo::Direct && impl_->reader.is_open() ? &impl_->reader : nullptr;
+}
+uint64_t PleTable::ram_full_bytes() const {
+    if (reader() == nullptr) return 0;
+    return strata::ngram::ple_ram_full_bytes(impl_->table_offset, impl_->n_rows * (uint64_t) impl_->rb);
+}
+
+bool PleTable::attach_ram(const strata::ngram::PleRamDecision& d, std::string& note, double piece_delay_us, bool lock) {
+    using Kind = strata::ngram::PleRamDecision::Kind;
+    if (d.kind == Kind::Off) { note = "off"; return true; }
+    if (reader() == nullptr) {
+        note = "the RAM tier needs the direct reads (--ple-io direct); the table is mapped, so the OS file cache holds it";
+        return false;
+    }
+    if (d.kind == Kind::Cache) {
+        std::string lock_note;
+        if (!impl_->reader.set_cache_bytes(d.bytes, lock, lock_note)) {
+            note = lock_note;
+            return false;
+        }
+        note = "a " + strata::ngram::gib_text(impl_->reader.cache_bytes()) + " row cache (" +
+               std::to_string((unsigned long long) impl_->reader.cache_capacity()) + " rows, CLOCK), " + lock_note;
+        return true;
+    }
+    std::string err;
+    if (!impl_->reader.start_ram_table(err, piece_delay_us, 16u << 20, lock, true)) {
+        note = err;
+        return false;
+    }
+    note = "copying the whole table (" + strata::ngram::gib_text(impl_->reader.ram_table()->bytes()) +
+           ") into RAM in the background; its rows are read from the SSD until their part has landed";
+    return true;
+}
+
 std::string PleTable::io_report() const {
     if (impl_->mode != PleIo::Direct || !impl_->reader.is_open()) return {};
     const strata::ngram::ReaderStats s = impl_->reader.snapshot();
-    char buf[400];
+    const auto pct = [&](uint64_t v) { return s.requests ? 100.0 * (double) v / (double) s.requests : 0.0; };
+    const uint64_t ssd_rows = s.requests >= s.ram_hits + s.cache_hits ? s.requests - s.ram_hits - s.cache_hits : 0;
+    char buf[640];
     int n = std::snprintf(buf, sizeof buf,
-                  "ple io: %llu rows, %.1f%% row-cache hits, %llu SSD reads (%.1f MB), read p50 %.0f us p99 %.0f us, "
-                  "blocked %.3f ms total (submit %.3f ms), cache %llu/%llu rows",
-                  (unsigned long long) s.requests, s.requests ? 100.0 * (double) s.cache_hits / (double) s.requests : 0.0,
+                  "ple io: %llu rows: %.1f%% RAM table, %.1f%% row cache, %.1f%% SSD (%llu reads, %.1f MB), read p50 %.0f us "
+                  "p99 %.0f us, blocked %.3f ms total (submit %.3f ms), cache %llu/%llu rows (%s%s)",
+                  (unsigned long long) s.requests, pct(s.ram_hits), pct(s.cache_hits), pct(ssd_rows),
                   (unsigned long long) s.reads, (double) s.bytes / 1e6, s.percentile(0.5), s.percentile(0.99),
                   s.wait_us / 1000.0, s.submit_us / 1000.0, (unsigned long long) impl_->reader.cache_size(),
-                  (unsigned long long) impl_->reader.cache_capacity());
+                  (unsigned long long) impl_->reader.cache_capacity(),
+                  strata::ngram::gib_text(impl_->reader.cache_bytes()).c_str(),
+                  impl_->reader.cache_locked() ? ", locked" : "");
+    if (const strata::ngram::PleRamTable* t = impl_->reader.ram_table(); t != nullptr && n > 0 && n < (int) sizeof buf) {
+        if (t->ready())
+            n += std::snprintf(buf + n, sizeof buf - (size_t) n, ", RAM table %s ready in %.1f s%s",
+                               strata::ngram::gib_text(t->bytes()).c_str(), t->fill_seconds(), t->locked() ? ", locked" : "");
+        else if (t->failed())
+            n += std::snprintf(buf + n, sizeof buf - (size_t) n, ", RAM table stopped at %s (%s)",
+                               strata::ngram::gib_text(t->filled_bytes()).c_str(), t->note().c_str());
+        else
+            n += std::snprintf(buf + n, sizeof buf - (size_t) n, ", RAM table filling: %s of %s",
+                               strata::ngram::gib_text(t->filled_bytes()).c_str(), strata::ngram::gib_text(t->bytes()).c_str());
+    }
     if (s.keepalive_reads > 0 && n > 0 && n < (int) sizeof buf)
         std::snprintf(buf + n, sizeof buf - (size_t) n, ", SSD kept awake by %llu reads (slowest %.1f ms)",
                       (unsigned long long) s.keepalive_reads, s.keepalive_us_max / 1000.0);
