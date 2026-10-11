@@ -833,7 +833,7 @@ def write_results(res: dict, parent: Path, red, log_lines: list[str]) -> Path:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Measure this Strata install and write a shareable report (see the top of this file).")
     ap.add_argument("--config", help="the model config to run (default: the newest strata-*.json of this folder)")
-    ap.add_argument("--url", help="use the server already running at this address (http://127.0.0.1:8080) instead of starting one")
+    ap.add_argument("--url", help="use the server already running at this address (http://127.0.0.1:7232) instead of starting one")
     ap.add_argument("--port", type=int, help="the port to start the server on (default: the config's)")
     ap.add_argument("--gpu", help="start the server on this GPU only (as the server's --gpu)")
     ap.add_argument("--api-key", default=os.environ.get("STRATA_KEY", ""), help="the server's API key, if it has one (or STRATA_KEY)")
@@ -876,7 +876,7 @@ def main(argv=None) -> int:
     if a.url:
         base = a.url.rstrip("/")
     else:
-        port = a.port or int(cfg.get("port", 8080))
+        port = a.port or int(cfg.get("port", 7232))
         base = f"http://127.0.0.1:{port}"
     red = redactor(key=key)
     started = False

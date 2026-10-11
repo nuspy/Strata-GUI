@@ -544,14 +544,14 @@ class ListenProblem(unittest.TestCase):
     def test_messages(self):
         import errno
         from serve.server import listen_problem
-        self.assertIn("already in use", listen_problem("127.0.0.1", 8080, OSError(errno.EADDRINUSE, "in use")))
+        self.assertIn("already in use", listen_problem("127.0.0.1", 7232, OSError(errno.EADDRINUSE, "in use")))
         e = OSError(10013, "forbidden")
         e.winerror = 10013
-        text = listen_problem("127.0.0.1", 8080, e)
+        text = listen_problem("127.0.0.1", 7232, e)
         self.assertNotIn("already in use", text)
         self.assertIn("forbidden", text)
         self.assertIn("different --port", text)
-        text = listen_problem("10.9.9.9", 8080, OSError(errno.EADDRNOTAVAIL, "cannot assign"))
+        text = listen_problem("10.9.9.9", 7232, OSError(errno.EADDRNOTAVAIL, "cannot assign"))
         self.assertIn("10.9.9.9 is not an address of this PC", text)
         self.assertNotIn("already in use", text)
 
