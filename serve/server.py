@@ -2367,10 +2367,27 @@ def engine_args(cfg: dict) -> list[str]:
         if isinstance(seg, int) and not isinstance(seg, bool) and seg > 0 and "--vram-segment-mib" not in args:
             args += ["--vram-segment-mib", str(seg)]
     args += parallel_args(cfg, args)
+    args += ple_ram_args(cfg, args)
     return learned_profile_args(cfg, args)
 
 
-PARALLEL_MAX = 8      # the engine's batch window holds at most 8 rows (kVerifyMaxT); --batch-mtp waves more through it
+def ple_ram_args(cfg: dict, args: list[str]) -> list[str]:
+    """--ple-ram (opt-in): "ple_ram": "auto", "full", "off" or a size ("8GiB", or the number 8 for GiB) in the config
+    puts that much RAM in front of the n-gram table's SSD reads (docs/DETAILS.md, "The PLE table in RAM").  A --ple-ram
+    or --ple-io ram already in the args wins; a value the engine would refuse is said and left out."""
+    if "--ple-ram" in args or any(a == "--ple-io" and b == "ram" for a, b in zip(args, args[1:])):
+        return []
+    v = cfg.get("ple_ram")
+    if v is None:
+        return []
+    value = runconfig.ple_ram_value(v)
+    if value is None:
+        print(f'[strata] "ple_ram" must be off, auto, full or a size such as 8GiB, not {v!r}: ignored', flush=True)
+        return []
+    return ["--ple-ram", value]
+
+
+PARALLEL_MAX = 8     # the engine's batch window holds at most 8 rows (kVerifyMaxT); --batch-mtp waves more through it
 
 
 def parallel_args(cfg: dict, args: list[str]) -> list[str]:

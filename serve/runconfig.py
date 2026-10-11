@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -36,7 +37,23 @@ EDITABLE = [
     ("open_browser", "bool", "Open the chat page in the browser when the model is ready"),
     ("vram_reserve_mib", ("arg", "--vram-reserve-mib"),
      "VRAM in MiB the engine leaves free for other programs (engine default 700)"),
+    ("ple_ram", "ple_ram",
+     "RAM in front of the n-gram table's SSD reads: off, auto (what the PC can spare), full, or a size such as 8GiB"),
 ]
+# --ple-ram's values (the engine's parse_ple_ram): off, auto, full, or a size in GiB (or MiB) - "8GiB", "0.5GiB", "8"
+PLE_RAM_RE = re.compile(r"(off|auto|full|\d+(\.\d+)?\s*(gib|gb|g|mib|mb|m)?)", re.IGNORECASE)
+
+
+def ple_ram_value(v) -> str | None:
+    """A config's "ple_ram" as the engine's --ple-ram value: "auto", "full", "off", "8GiB" (a number is GiB); None when
+    it is none of these."""
+    if isinstance(v, bool):
+        return "auto" if v else "off"
+    if isinstance(v, (int, float)) and v > 0:
+        return f"{v:g}GiB"
+    if isinstance(v, str) and PLE_RAM_RE.fullmatch(v.strip()):
+        return v.strip()
+    return None
 SPEC = {k: kind for k, kind, _ in EDITABLE}
 
 
@@ -64,7 +81,7 @@ def view(cfg: dict, path: str | Path) -> dict:
     for key, kind, help_ in EDITABLE:
         k = kind[0] if isinstance(kind, tuple) else kind
         out.append({"key": key, "value": value_of(cfg, key), "help": help_,
-                    "kind": "number" if k in ("sampling", "arg", "int>=0", "num>=0") else k,
+                    "kind": "number" if k in ("sampling", "arg", "int>=0", "num>=0") else "text" if k == "ple_ram" else k,
                     **({"choices": kind[1]} if k == "enum" else {})})
     return {"file": Path(path).name, "keys": out,
             "note": "Saved to the run config; used from the next start of the model."}
@@ -108,6 +125,11 @@ def check(key: str, v, cfg: dict):
         return _number(key, v)
     if k == "arg":
         return _number(key, v, whole=True)
+    if k == "ple_ram":
+        out = ple_ram_value(v)
+        if out is None:
+            raise ValueError(f"{key}: expected off, auto, full or a size such as 8GiB, not {v!r}")
+        return out
     rule = kind[1]                                     # a sampling key: the server's own rules
     if rule == "num>=0":
         return float(_number(key, v))

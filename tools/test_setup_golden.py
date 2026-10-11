@@ -205,6 +205,34 @@ class Golden(unittest.TestCase):
                         self.assertNotEqual(install(ram, found, argv_for(family, model))[0], 0)
 
 
+class PleRam(unittest.TestCase):
+    """--ple-ram: an engine that has it gets --ple-ram auto (the RAM the PC can spare after the experts, sized by the
+    engine); on a rotational disk with the RAM for the table, --ple-ram full; an older engine keeps the args above."""
+
+    def args_of(self, extra=(), engine=(0, 1, 32)):
+        ram, found = PROFILES["128GB-1x24GB"]
+        code, out, cfg, _ = install(ram, found, argv_for("qwen", "Q2_0"),
+                                    extra=(mock.patch.object(setup, "PLE_RAM_ENGINE", engine), *extra))
+        self.assertEqual(code, 0, out[-3000:])
+        return cfg["args"]
+
+    def test_auto_with_an_engine_that_has_it(self):
+        args = self.args_of()
+        self.assertEqual(args[args.index("--ple-ram") + 1], "auto")
+        self.assertNotIn("--ple-io", args)
+
+    def test_full_on_a_rotational_disk(self):
+        args = self.args_of(extra=(mock.patch.object(setup, "rotational_disk", lambda p: "HDD"),))
+        self.assertEqual(args[args.index("--ple-ram") + 1], "full")
+        self.assertNotIn("--ple-io", args)
+
+    def test_an_older_engine_keeps_the_old_args(self):
+        self.assertNotIn("--ple-ram", self.args_of(engine=(0, 1, 44)))
+        args = self.args_of(engine=(0, 1, 44), extra=(mock.patch.object(setup, "rotational_disk", lambda p: "HDD"),))
+        self.assertEqual(args[args.index("--ple-io") + 1], "ram")
+        self.assertNotIn("--ple-ram", args)
+
+
 if __name__ == "__main__":
     if "--write" in sys.argv:
         GOLDEN.write_text(json.dumps(record(), indent=1, sort_keys=True) + "\n", encoding="utf-8")

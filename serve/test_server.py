@@ -2001,6 +2001,22 @@ class PeerDevice(unittest.TestCase):
         self.assertEqual(engine_args({"args": list(done), "vision": {"gpu": True}}), done)
         self.assertEqual(engine_args({"args": list(args)}), args)                # no section: no images
 
+    def test_ple_ram_from_the_config(self):
+        """"ple_ram" in the config is --ple-ram for the engine; one in the args (or --ple-io ram) wins; a bad value is
+        said and left out."""
+        args = ["--native", "x"]
+        self.assertEqual(engine_args({"args": list(args), "ple_ram": "auto"}), args + ["--ple-ram", "auto"])
+        self.assertEqual(engine_args({"args": list(args), "ple_ram": 8}), args + ["--ple-ram", "8GiB"])
+        self.assertEqual(engine_args({"args": list(args), "ple_ram": "0.5GiB"}), args + ["--ple-ram", "0.5GiB"])
+        mine = args + ["--ple-ram", "full"]
+        self.assertEqual(engine_args({"args": list(mine), "ple_ram": "auto"}), mine)
+        old = args + ["--ple-io", "ram"]
+        self.assertEqual(engine_args({"args": list(old), "ple_ram": "auto"}), old)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(engine_args({"args": list(args), "ple_ram": "lots"}), args)
+        self.assertIn('"ple_ram" must be', out.getvalue())
+        self.assertEqual(engine_args({"args": list(args)}), args)
+
     def test_split_added_for_several_gpus(self):
         self.assertEqual(engine_args({"args": ["--native", "x"], "gpu": [0, 1]}),
                          ["--native", "x", "--layer-split", "auto"])

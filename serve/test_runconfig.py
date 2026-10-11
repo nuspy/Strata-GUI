@@ -75,6 +75,20 @@ class Apply(unittest.TestCase):
         self.assertEqual(got["anthropic_thinking"]["choices"], ["model", "on_request"])
         self.assertNotIn("api_key", got)
         self.assertNotIn("mcp_servers", got)
+        self.assertEqual(got["ple_ram"]["kind"], "text")
+
+    def test_ple_ram(self):
+        """--ple-ram from the page: off, auto, full or a size; the server passes it to the engine (engine_args)."""
+        for value, stored in (("auto", "auto"), ("full", "full"), ("off", "off"), ("8GiB", "8GiB"), (" 0.5GiB ", "0.5GiB"),
+                              (4, "4GiB"), (0.5, "0.5GiB"), (True, "auto")):
+            with self.subTest(value=value):
+                new, changed = runconfig.apply(CFG, {"ple_ram": value})
+                self.assertEqual((new["ple_ram"], changed), (stored, ["ple_ram"]))
+        for value in ("lots", "8TB", -1, 0, "", [8]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                runconfig.apply(CFG, {"ple_ram": value})
+        new, _ = runconfig.apply({**CFG, "ple_ram": "auto"}, {"ple_ram": None})
+        self.assertNotIn("ple_ram", new)
 
 
 class Http(unittest.TestCase):

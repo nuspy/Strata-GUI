@@ -3453,6 +3453,7 @@ DATA_ITEMS = ("models", "packs", "mtp")
 LOW_RAM_HEADROOM_GB = 10   # RAM beside the experts: the OS, the engine's other buffers, the server
 RESIDENT_ENGINE = (0, 1, 30)   # the first engine with --resident-experts (the low-RAM mode's resident variant)
 RESIDENT_SPLIT_ENGINE = (0, 1, 40)   # #642: the first engine that runs it on a layer split
+PLE_RAM_ENGINE = (0, 1, 44)   # the first engine with --ple-ram (the n-gram table's RAM tier, sized after the experts)
 
 
 def resident_split() -> bool:
@@ -5583,18 +5584,30 @@ def main() -> int:
     if low_ram:   # the experts from the pack's experts.bin: the ones the GPU does not hold copied into RAM, or mapped
         args += ["--resident-experts" if resident else "--mmap-experts"]
     disk = None if is_wsl() else rotational_disk(ple)  # #605 (WSL's virtual disk says rotational)
+    # --ple-ram (engine 0.1.44+): the RAM the PC can spare once the experts are in place goes in front of the n-gram
+    # table's SSD reads - the whole table, or a row cache of 16 down to 0.5 GiB; 15% of the RAM always stays free and
+    # the page file is never counted on.  Not in the low-RAM modes: there the OS file cache holds the experts.
+    ple_ram_ok = engine_ver >= PLE_RAM_ENGINE
     if disk:
         tensor = next((t for t in GGUFFile(ple).tensors if t.name == "per_layer_token_embd.weight"), None)
         size = getattr(tensor, "expected_bytes", lambda: None)()
         table_gb = size / 1e9 if size else 28.8
         if ram >= MODELS[model]["ram_gb"] + table_gb + 4:
-            args += ["--ple-io", "ram"]
+            args += ["--ple-ram", "full"] if ple_ram_ok else ["--ple-io", "ram"]
             ok(f"the model is on a rotational disk ({disk}): its {table_gb:.0f} GB n-gram table is kept in RAM "
-               "(--ple-io ram) - read from the disk at random, it can stall prompts for minutes (#605)")
+               f"({'--ple-ram full' if ple_ram_ok else '--ple-io ram'}) - read from the disk at random, it can stall "
+               "prompts for minutes (#605)")
         else:
             warn(f"the model is on a rotational disk ({disk}): its n-gram table is read from it at random, which can "
                  f"stall prompts for minutes (#605). An SSD is recommended; with ~{table_gb:.0f} GB more RAM, "
-                 "--ple-io ram in the config's args keeps the table in RAM instead")
+                 f"{'--ple-ram full' if ple_ram_ok else '--ple-io ram'} in the config's args keeps the table in RAM "
+                 "instead")
+            if ple_ram_ok and not low_ram:
+                args += ["--ple-ram", "auto"]
+    elif ple_ram_ok and not low_ram:
+        args += ["--ple-ram", "auto"]
+        ok("the n-gram table gets the RAM this PC can spare once the experts are in place (--ple-ram auto: the whole "
+           "table or a row cache, 15% of the RAM kept free)")
     # KV streaming: from 64K up the whole KV cache lives in RAM and only the part the attention reads (32K positions
     # per layer) stays in VRAM; the VRAM it frees holds more experts (+6% at 128K, +23% at 262K with Q2_0). It
     # costs ~13.7 KB of RAM per context token with 8-bit KV (1.7 GB at 128K), 10.6 KB with K8V4, 7.5 KB with 4-bit, so only
