@@ -43,6 +43,8 @@
 #include "strata/platform/aux_cpus.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/ngram.hpp"
+#include "strata/ngram/ple_ram.hpp"
+#include "strata/ngram/ple_reader.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/s2_expert_grouped.hpp"
 #include "strata/kernels/sampler.hpp"
@@ -387,6 +389,10 @@ struct Options {
     std::string ple_io = "direct";
     bool ple_io_explicit = false;      ///< --ple-io was given: the engine only warns when direct measures slow
     int64_t ple_row_cache = 1 << 20;   ///< bounded row cache (rows of 90 B); 0 disables
+    /// --ple-ram off|auto|full|<N>GiB: the table's RAM tier in front of the direct reads (strata/ngram/ple_ram.hpp),
+    /// decided once the expert arena is in place. --ple-io ram is --ple-ram full.
+    std::string ple_ram = "off";
+    bool ple_ram_given = false;
     int ple_inflight = 256;   // the prompt path reads a chunk's rows at once: 64 left the SSD half idle (32K: 303 -> 189 ms)
     double ple_delay_us = 0;           ///< fault injection: every row read completes no earlier than this
     bool ple_sync_submit = false;      ///< A/B arm: submit reads on the token thread, no I/O worker
@@ -693,8 +699,15 @@ void usage() {
                  "  --no-ple             explicit diagnostic ablation of the PLE layer\n"
                  "  --ple-io direct|mmap|ram  n-gram table reads (plan v0.3 P2). direct (default): unbuffered SSD\n"
                  "                       reads, the table never enters RAM or the file cache; mmap: A/B arm;\n"
-                 "                       ram: the whole table locked in RAM at start (VirtualLock on Windows,\n"
-                 "                       mlock elsewhere), so no SSD read sits on the prompt or token path\n"
+                 "                       ram: the same as --ple-ram full\n"
+                 "  --ple-ram off|auto|full|<N>GiB  RAM in front of the direct table reads, set up after the\n"
+                 "                       expert arena and filled in the background (rows come from the SSD until\n"
+                 "                       then). <N>GiB (0.5, 2, 4, 8, 16 ...): the row cache sized in bytes (~94 B a\n"
+                 "                       row, CLOCK replacement), locked; full: the whole table copied into RAM by\n"
+                 "                       large sequential reads, then locked; auto: the largest of full, 16, 8, 4, 2,\n"
+                 "                       0.5 GiB that fits the RAM available minus 15%% of the PC's RAM kept free\n"
+                 "                       (never the page file). A size that does not fit is lowered, with a warning.\n"
+                 "                       Default off\n"
                  "  --ple-row-cache N    bounded cache of fetched rows, 90 B each (default 1048576; 0 = off)\n"
                  "  --ple-inflight N     outstanding SSD reads (default 256)\n"
                  "  --ple-delay-us U     fault injection: each row read completes no earlier than U us\n"
@@ -1849,6 +1862,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-ple") o.no_ple = true;
         else if (a == "--ple-io") { o.ple_io = next("--ple-io"); o.ple_io_explicit = true; }
         else if (a == "--ple-row-cache") o.ple_row_cache = std::atoll(next("--ple-row-cache"));
+        else if (a == "--ple-ram") { o.ple_ram = next("--ple-ram"); o.ple_ram_given = true; }
         else if (a == "--ple-inflight") o.ple_inflight = std::atoi(next("--ple-inflight"));
         else if (a == "--ple-delay-us") o.ple_delay_us = std::atof(next("--ple-delay-us"));
         else if (a == "--ple-sync-submit") o.ple_sync_submit = true;
@@ -2444,6 +2458,24 @@ int main(int argc, char** argv) {
         o.ple_inflight > 1024 || !(o.ple_delay_us >= 0)) {
         std::fprintf(stderr, "strata generate: invalid --ple-io/--ple-row-cache/--ple-inflight/--ple-delay-us\n");
         return 2;
+    }
+    // --ple-ram (strata/ngram/ple_ram.hpp). --ple-io ram is --ple-ram full: the whole table in RAM in front of the
+    // direct reads (it used to be the mapping, locked at start, before the expert arena could take its RAM).
+    strata::ngram::PleRamRequest ple_ram_req;
+    if (std::string perr; !strata::ngram::parse_ple_ram(o.ple_ram, ple_ram_req, perr)) {
+        std::fprintf(stderr, "strata generate: %s\n", perr.c_str());
+        return 2;
+    }
+    if (o.ple_io == "ram") {
+        o.ple_io = "direct";
+        if (!o.ple_ram_given) ple_ram_req.mode = strata::ngram::PleRamRequest::Mode::Full;
+        else
+            std::fprintf(stderr, "strata generate: --ple-io ram is --ple-ram full; the --ple-ram %s given is kept\n",
+                         strata::ngram::ple_ram_text(ple_ram_req).c_str());
+    } else if (o.ple_io == "mmap" && ple_ram_req.mode != strata::ngram::PleRamRequest::Mode::Off) {
+        std::fprintf(stderr, "strata generate: --ple-ram %s is for the direct reads; with --ple-io mmap the OS file cache "
+                             "holds the table: --ple-ram off\n", strata::ngram::ple_ram_text(ple_ram_req).c_str());
+        ple_ram_req = strata::ngram::PleRamRequest{};
     }
     if (o.kv == "q4") o.kv = "q4_0";
     if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4") {
@@ -3148,9 +3180,9 @@ int main(int argc, char** argv) {
     float* ple_scratch = nullptr;
     if (!o.ple_gguf.empty()) {
         strata::kernels::PleIoOptions pio;
-        pio.mode = o.ple_io == "mmap" || o.ple_io == "ram" ? strata::kernels::PleIo::Mmap : strata::kernels::PleIo::Direct;
-        pio.lock = o.ple_io == "ram";
-        const auto tpl = Clock::now();
+        // (--ple-io ram became --ple-ram full above: the table is read direct, its RAM copy comes after the arena)
+        pio.mode = o.ple_io == "mmap" ? strata::kernels::PleIo::Mmap : strata::kernels::PleIo::Direct;
+        pio.lock = false;
         pio.max_inflight = (uint32_t) o.ple_inflight;
         pio.cache_rows = (uint64_t) o.ple_row_cache;
         pio.io_thread = !o.ple_sync_submit;
@@ -3177,10 +3209,14 @@ int main(int argc, char** argv) {
             if (rps >= kSlowRowsPerS)
                 std::fprintf(stderr, "strata generate: PLE direct read probe: %.0f rows/s (fine)\n", rps);
             if (rps > 0 && rps < kSlowRowsPerS) {
-                if (!o.ple_io_explicit) {
+                if (ple_ram_req.mode == strata::ngram::PleRamRequest::Mode::Full) {
+                    std::fprintf(stderr, "strata generate: --ple-io direct measures slow here (%.0f rows/s): the direct reads "
+                                         "are kept, as --ple-ram full copies the table into RAM with sequential reads once the "
+                                         "experts are in place\n", rps);
+                } else if (!o.ple_io_explicit) {
                     std::fprintf(stderr, "strata generate: --ple-io direct measures slow here (%.0f rows/s, about %.0f MB/s of "
                                          "random 4 KiB reads): using --ple-io mmap instead (the OS file cache holds the pages; "
-                                         "--ple-io direct forces the old mode, --ple-io ram keeps the table in RAM)\n",
+                                         "--ple-io direct forces the old mode, --ple-ram full keeps the table in RAM)\n",
                                  rps, rps * 4096.0 / 1e6);
                     ple_table.close();
                     pio.mode = strata::kernels::PleIo::Mmap;
@@ -3193,7 +3229,7 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "strata generate: WARNING: --ple-io direct measures slow here (%.0f rows/s, about %.0f "
                                          "MB/s of random 4 KiB reads): a prompt can spend minutes reading layer 1 and trip the "
                                          "stall watchdog (#1425, #1629). --ple-io mmap was 40-100x faster on such drives; "
-                                         "--ple-io ram needs the RAM for the table\n", rps, rps * 4096.0 / 1e6);
+                                         "--ple-ram full needs the RAM for the table\n", rps, rps * 4096.0 / 1e6);
                 }
             }
         }
@@ -3205,14 +3241,10 @@ int main(int argc, char** argv) {
             if (!under_wddm() && on_rotational_disk(o.ple_gguf, dev) == 1)   // (WSL's virtual disk says rotational)
                 std::fprintf(stderr, "strata generate: WARNING: the n-gram table (%s) is on a rotational disk (%s): "
                                      "--ple-io direct reads it at random and can stall a prompt for minutes (#605). "
-                                     "--ple-io ram (it then needs RAM for the table) or the model on an SSD is "
+                                     "--ple-ram full (it then needs RAM for the table) or the model on an SSD is "
                                      "recommended\n", o.ple_gguf.c_str(), dev.c_str());
         }
 #endif
-        if (pio.lock)
-            std::fprintf(stderr, "strata generate: PLE table %s (--ple-io ram) in %.1f s\n",
-                         ple_table.locked() ? "locked in RAM" : "loaded (not locked)",
-                         std::chrono::duration<double>(Clock::now() - tpl).count());
         if (pio.keepalive_ms > 0)
             std::fprintf(stderr, "strata generate: the SSD is kept awake while rows are read: one page of the table after "
                                  "%.0f ms without a read, until %.0f s after the last request "
@@ -6856,6 +6888,41 @@ int main(int argc, char** argv) {
                          ev, v.why.c_str());
         return false;
     };
+    // --ple-ram (strata/ngram/ple_ram.hpp): the n-gram table's RAM tier, sized only now that the expert arena, the
+    // resident experts and the VRAM tier hold their memory - the RAM they took is out of what is "available" - and
+    // filled in the background while the first requests still read their rows from the SSD.  Physical RAM only: 15%
+    // of it stays free and the page file is never planned on.
+    if (ple_table.is_open() && ple_ram_req.mode != strata::ngram::PleRamRequest::Mode::Off) {
+        strata::ngram::PleRamBudget pb;
+        pb.total_phys = strata::platform::total_physical_memory();
+        strata::core::detail::HostMemory hm;
+        const bool known = strata::core::detail::host_available_memory(hm) && pb.total_phys > 0;
+        pb.avail_phys = hm.available;
+        pb.commit_avail = hm.commit;
+        if (hm.cgroup_limit != ~uint64_t{0}) pb.total_phys = std::min(pb.total_phys, hm.cgroup_limit);
+        pb.planned = 1ull << 30;   // the engine's later host buffers (prompt staging, the CPU prefill share's)
+        std::string off_why;
+        if (ple_table.reader() == nullptr)
+            off_why = "off - the table is mapped (--ple-io mmap), so the OS file cache holds its pages";
+        else if (!known)
+            off_why = "off - the RAM available cannot be read on this system";
+        else if (ple_ram_req.mode == strata::ngram::PleRamRequest::Mode::Auto && o.mmap_experts && srcp == &src &&
+                 !src.unbuffered())
+            off_why = "auto: off - the experts outside VRAM are read through the OS file cache, which is the RAM auto "
+                      "would take (--ple-ram <N>GiB or full sets one anyway)";
+        if (!off_why.empty()) {
+            std::fprintf(stderr, "strata generate: PLE RAM tier: %s\n", off_why.c_str());
+        } else {
+            const strata::ngram::PleRamDecision d =
+                strata::ngram::choose_ple_ram(ple_ram_req, ple_table.ram_full_bytes(), ple_table.row_bytes(), pb);
+            std::fprintf(stderr, "strata generate: %sPLE RAM tier: %s\n", d.downgraded ? "WARNING: " : "", d.why.c_str());
+            if (d.kind != strata::ngram::PleRamDecision::Kind::Off) {
+                std::string note;
+                const bool ok = ple_table.attach_ram(d, note);
+                std::fprintf(stderr, "strata generate: PLE RAM tier: %s%s\n", ok ? "" : "not set up, ", note.c_str());
+            }
+        }
+    }
     if (o.serve) {
         if (o.spec < 2 || o.prefill_chunk <= 0 ||
             (graph_hits && (thits.d_res == nullptr || host_res.empty()))) {
