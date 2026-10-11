@@ -80,6 +80,50 @@ The web interface is at `http://127.0.0.1:7232`; API clients use `http://127.0.0
 Vision is not configured in this text-only example. Performance of the original GSQ-RCO model
 does not establish this fine-tune's speed or accuracy.
 
+## Orca's own MTP draft (optional)
+
+The repository's `Qwen3.8-Flash-Next-Uncensored-MTP-draft.gguf` is the original MTP block in llama.cpp form
+(`blk.48.nextn.*`, Q8_0, norms stored as 1 + w). Compared tensor by tensor with the fetched BF16 originals, 28 of
+its 31 tensors are bit-identical to the original quantized to Q8_0; three differ by about 2% (the abliteration of the
+residual writes): `self_attn.o_proj`, `mlp.shared_expert.down_proj` and all 512 `mlp.experts.down_proj`.
+`tools/mtp_overlay.py` writes a copy of the fetched directory with exactly the changed tensors replaced (dequantized,
+rounded to BF16); fused tensors and norms must match the original or nothing is written:
+
+```sh
+.venv/bin/python tools/mtp_overlay.py --src mtp --gguf /path/to/Qwen3.8-Flash-Next-Uncensored-MTP-draft.gguf --out mtp/orca-src
+.venv/bin/python tools/mtp_pack.py --src mtp/orca-src --experts q2_0 --out mtp/mtp-orca-q2_0.gguf
+.venv/bin/python tools/mtp_rt.py --gguf mtp/mtp-orca-q2_0.gguf --out mtp/rt-orca
+cp data/draft_vocab.bin mtp/rt-orca/draft_vocab.bin
+```
+
+Then pass `--mtp mtp/rt-orca`. Its draft acceptance has not been measured against `mtp/rt`.
+
+## Windows (one PC, two PowerShell scripts)
+
+Prepared on Windows 11 (i9-14900K, RTX 5090, 128 GB) with an engine built in `build-sm120`:
+
+- `.venv` from the system Python with `requirements.txt` and the pinned `gguf-py`; the tools also need
+  `STRATA_GGUF_PY=<build>\_deps\strata_llamacpp-src\gguf-py`.
+- The pack, the MTP steps above and `strata-orca-iq3_xxs.json` at the repository root (git-ignored: it holds this
+  PC's paths). Beyond the Linux example it uses absolute Windows paths, `"lib_dirs"` with the CUDA 13.1 `bin\x64`,
+  `--mtp mtp/rt-orca`, `--ple-ram auto`, `--pool-workers 15` (8 P-cores + 16 E-cores: setup's rule) and
+  `--vram-reserve-mib 1200`.
+- `Avvia-Strata.ps1` checks the files, whether Strata already listens on the port, the physical RAM (the expert arena
+  read from the pack's `native_experts.txt` + 6 GiB + 15% of the RAM), the free VRAM (6 GiB) and the commit headroom
+  (arena + 6 GiB + the VRAM the expert cache will take - the free VRAM less `--vram-reserve-mib` - since WDDM charges
+  device allocations to the commit; within the current commit limit: the page file is never expected to grow). It
+  starts the server with `--lazy` at Normal priority, opens the browser as soon as the web server answers (the chat
+  page has no loading indicator: a question waits until the model is in; the window shows the progress) and loads
+  the model through `POST /load`. By default the server is tied to the script's window by a job object (closing the window or Ctrl+C
+  ends server and engine); `-Sfondo` starts it detached; `-Prova` only checks; `-VerificaJob` checks the window tie
+  with a dummy process. `Ferma-Strata.ps1` unloads the model (`POST /unload`), ends the server and confirms that no
+  engine is left.
+- Run them with `powershell -ExecutionPolicy Bypass -File .\Avvia-Strata.ps1` or the Explorer menu "Run with
+  PowerShell" (which bypasses the policy for that run); double-clicking a `.ps1` opens it in an editor.
+- Images stay off: the server needs `strata-vision.exe` (`tools/vision`, built by `setup.py --vision`), which this
+  build does not have. With it, a `"vision"` section like setup's (`exe`, `mmproj` = Orca's
+  `mmproj-Qwen3.8-Flash-Next-Uncensored-f16.gguf`, `model` = shard 1, `gpu`, `max_tokens`) turns them on; not tested.
+
 ## Scope and validation
 
 - IQ3_XXS is the target of this change; other Orca quantizations are not validated.
