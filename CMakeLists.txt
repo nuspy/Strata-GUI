@@ -1249,6 +1249,28 @@ if(STRATA_NATIVE_EXPERTS)
   else()
     set(GGML_NATIVE ON CACHE BOOL "" FORCE)
   endif()
+  # Windows (MSVC, x86) with GGML_NATIVE: ggml-cpu takes its /arch flag from FindSIMD's probes, small C programs built
+  # and run at configure time.  Extra cl.exe flags from the environment (_CL_ / CL, e.g. _CL_=/std:c++20, which no C
+  # compile accepts) make every probe fail, and the failure is CACHED: ggml-cpu was then built scalar - CPU expert rows
+  # about 12x slower, native_expert_parity failing - even once the variable was gone.  So a cached "no AVX2" is probed
+  # again on every configure, and the configure stops below when the probes still find nothing on an AVX2 CPU.
+  set(_strata_msvc_native OFF)
+  if(MSVC AND GGML_NATIVE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|x64)$")
+    set(_strata_msvc_native ON)
+    if(NOT "$ENV{_CL_}" STREQUAL "" OR NOT "$ENV{CL}" STREQUAL "")
+      message(WARNING "strata: the environment adds cl.exe flags (_CL_='$ENV{_CL_}', CL='$ENV{CL}'): they reach "
+                      "ggml's C files and its SIMD probes too.  Clear them after vcvars64.bat (set _CL_= and set CL=).")
+    endif()
+    if(DEFINED AVX2_FOUND AND NOT AVX2_FOUND)
+      get_cmake_property(_strata_cache CACHE_VARIABLES)
+      foreach(_v ${_strata_cache})
+        if(_v MATCHES "^HAS_(AVX|AVX2|AVX512|FMA)_[0-9]+" OR _v MATCHES "^(AVX|AVX2|AVX512|FMA)_(FOUND|FLAGS)$")
+          unset(${_v} CACHE)
+        endif()
+      endforeach()
+      message(STATUS "strata: a previous configure found no AVX2 for ggml-cpu: probing again")
+    endif()
+  endif()
   if(STRATA_GGML_DIR)
     add_subdirectory(${STRATA_GGML_DIR}/ggml ${CMAKE_BINARY_DIR}/ggml EXCLUDE_FROM_ALL)
   else()
@@ -1262,6 +1284,46 @@ if(STRATA_NATIVE_EXPERTS)
       FetchContent_Populate(strata_llamacpp)
     endif()
     add_subdirectory(${strata_llamacpp_SOURCE_DIR}/ggml ${CMAKE_BINARY_DIR}/ggml EXCLUDE_FROM_ALL)
+  endif()
+  if(TARGET ggml-cpu)
+    get_target_property(_strata_ggml_opts ggml-cpu COMPILE_OPTIONS)
+    get_target_property(_strata_ggml_defs ggml-cpu COMPILE_DEFINITIONS)
+    if(NOT _strata_ggml_opts)
+      set(_strata_ggml_opts "")
+    endif()
+    if(NOT _strata_ggml_defs)
+      set(_strata_ggml_defs "")
+    endif()
+    message(STATUS "strata: ggml-cpu flags: '${_strata_ggml_opts}', definitions: '${_strata_ggml_defs}'")
+    if(_strata_msvc_native AND NOT "${_strata_ggml_opts}" MATCHES "/arch:")
+      # no /arch flag at all: is this CPU really without AVX2 (then scalar is right), or did the probes fail?
+      set(_strata_cpuid_src ${CMAKE_BINARY_DIR}/CMakeFiles/strata_host_avx2.cpp)
+      file(WRITE ${_strata_cpuid_src} [=[
+#include <immintrin.h>
+#include <intrin.h>
+int main() {   // 1: the CPU and the OS support AVX2 (cpuid 7 EBX bit 5, OSXSAVE + AVX, YMM state enabled)
+    int r[4];
+    __cpuid(r, 0);
+    if (r[0] < 7) return 0;
+    __cpuid(r, 1);
+    if (!((r[2] >> 27) & 1) || !((r[2] >> 28) & 1) || (_xgetbv(0) & 6) != 6) return 0;
+    __cpuidex(r, 7, 0);
+    return (r[1] >> 5) & 1;
+}
+]=])
+      unset(_strata_host_avx2_run CACHE)
+      unset(_strata_host_avx2_built CACHE)
+      try_run(_strata_host_avx2_run _strata_host_avx2_built ${CMAKE_BINARY_DIR}/CMakeFiles/strata_host_avx2
+              ${_strata_cpuid_src})
+      if(_strata_host_avx2_built AND "${_strata_host_avx2_run}" STREQUAL "1")
+        message(FATAL_ERROR
+          "strata: ggml-cpu would be built without any /arch flag (scalar: CPU expert rows about 12x slower) although "
+          "this CPU has AVX2 - ggml's SIMD probes (small C programs) failed to build.  The usual cause is extra cl.exe "
+          "flags in the environment: _CL_='$ENV{_CL_}', CL='$ENV{CL}' (e.g. _CL_=/std:c++20, which no C compile "
+          "accepts).  Run `set _CL_=` and `set CL=` after vcvars64.bat and configure again: the failed probes are run "
+          "again by themselves (or delete CMakeCache.txt).  -DSTRATA_PORTABLE=ON builds the AVX2 baseline instead.")
+      endif()
+    endif()
   endif()
   # part of strata_kernels_cpu (the pool calls these and they call its CPU probe: one library, so GNU ld's
   # one-pass static linking has no cycle to resolve)

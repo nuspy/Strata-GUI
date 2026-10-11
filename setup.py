@@ -3301,7 +3301,10 @@ def cmake_build(src, bdir, target, defs, vcvars, bat_name):
                  "install them (Visual Studio 2019 or 2022, workload 'Desktop development with C++') and run setup again")
         bat = ROOT / bat_name
         q = lambda c: " ".join(f'"{x}"' if " " in str(x) else str(x) for x in c)  # noqa: E731
-        bat.write_text(f'@echo off\r\ncall "{vcvars}" >nul\r\n{q(conf)} || exit /b 1\r\n{q(build)} && exit /b 0\r\n'
+        # _CL_ / CL (extra cl.exe flags from the user's environment, e.g. _CL_=/std:c++20) break the C compiles of
+        # ggml's SIMD probes, and ggml-cpu is then built scalar (12x slower CPU experts): cleared for the build
+        bat.write_text(f'@echo off\r\ncall "{vcvars}" >nul\r\nset _CL_=\r\nset CL=\r\n'
+                       f'{q(conf)} || exit /b 1\r\n{q(build)} && exit /b 0\r\n'
                        f'echo   (the build stopped - trying it once more)\r\n{q(build)} || exit /b 1\r\n',
                        encoding="utf-8")
         run(["cmd", "/c", str(bat)])

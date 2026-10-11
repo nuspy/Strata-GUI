@@ -27,6 +27,12 @@ you the first time: Python 3.12 if you have none (for your user account, no admi
 the build tools (Visual Studio Build Tools + CUDA Toolkit on Windows, `build-essential` + CUDA on Ubuntu) and compiles
 the engine for your GPU (asks first; 20-40 minutes once). More: [details](DETAILS.md#before-you-start).
 
+Building it yourself on Windows: clear `_CL_` and `CL` after `vcvars64.bat` (`set _CL_=` and `set CL=`). Extra compiler
+flags there (e.g. `_CL_=/std:c++20`) break ggml's CPU feature probes, and the engine's CPU experts were then built
+without AVX2, about 12x slower. Setup's own build clears them; a CMake configure that finds no AVX2 on an AVX2 CPU now
+stops and says so. The configure log names the flags it picked: the `strata: ggml-cpu flags: ...` line should list
+`/arch:AVX2` on an AVX2 CPU.
+
 ## Windows
 
 1. [Download this project](https://github.com/Niko1221/Strata/archive/refs/heads/main.zip) and unzip it (or

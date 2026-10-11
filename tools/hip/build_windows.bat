@@ -56,6 +56,9 @@ set "VS="
 if exist "%VSWHERE%" for /f "delims=" %%V in ('"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VS=%%V"
 if not defined VS (echo Visual Studio Build Tools with the C++ workload are needed & exit /b 1)
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+rem extra cl.exe flags from the user's environment (e.g. _CL_=/std:c++20) break ggml's C SIMD probes: not here
+set "_CL_="
+set "CL="
 set "HIP_PLATFORM=amd"
 set "HIP_PATH=%ROCM%"
 set "ROCM_PATH=%ROCM%"
