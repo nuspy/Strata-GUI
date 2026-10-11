@@ -1811,7 +1811,7 @@ the document, +0.4% on the chat. Details: `bench/results/2026-09-27-esp/`.
 | A request never finishes: "reading the prompt", GPU "100%" at low power | The GPU ran out of VRAM (engines before 0.1.9 could end with ~30 MiB free at large contexts). Run `START-HERE.bat` once to get engine 0.1.9 or newer; the log then says `... MiB of VRAM free with everything loaded` (a few hundred) and names the `--vram-reserve-mib` to add if it is low. |
 | Output much slower than the tables above, only with a large `--context`, and the start says a small `... MiB of VRAM free with everything loaded` | The expert cache does not fit the card at that context. With `--expert-cache auto` the engine shrinks it to fit; with a fixed number it does not check again after the slots are written, and on Windows the extra is put in system memory instead of failing, so only the speed shows it. Use `auto`, a smaller number, or raise `--vram-reserve-mib` (it is deducted before the cache is sized). See "The expert cache size is a budget" under Sharing the GPU. |
 | Generation stops mid-answer, GPU "100%", one CPU core busy | Fixed in engine 0.1.12 (issue #29, a race in the CPU expert pool on big-VRAM cards). Since then a request that stops moving ends with an error instead of hanging (after 2 minutes; 1 minute from 0.1.13): the log says `no progress for ... s ... (issue #29)` with where it stopped, and the next request starts the engine again. If you see that line, please open an issue with it. Engine 0.1.13 adds a stall report under it (what every expert-pool thread and the GPU handshake were doing, memory and page faults) and, on Windows, a `strata-stall-<pid>.dmp` file with every thread's stack: attach both. (`STRATA_WATCHDOG_S` sets the time in seconds; 0 turns it off.) Engine 0.1.14 fixes the stall those reports found (issue #31: with the IQ packs the host could wait forever inside the NVIDIA driver while copying experts in a verify window; the experts are now copied by a GPU kernel, `--pcie-mode dma` restores the old way). |
-| `no progress for 60 s ... reading the prompt` on Linux, and the stall report says `threads waiting on the disk (state D): 16 ...` | The engine waits for the drive, not a deadlock: the n-gram table is read at random (`--ple-io direct`), which a rotational disk cannot keep up with (#605). The engine warns at start when the table is on one; `--ple-io ram` (Linux, needs RAM for the table) or the model on an SSD fixes it. Setup adds `--ple-io ram` itself on a rotational disk when the RAM holds the table (0.1.39). |
+| `no progress for 60 s ... reading the prompt` on Linux, and the stall report says `threads waiting on the disk (state D): 16 ...` | The engine waits for the drive, not a deadlock: the n-gram table is read at random (`--ple-io direct`), which a rotational disk cannot keep up with (#605). The engine warns at start when the table is on one; `--ple-ram full` (needs RAM for the table; `--ple-io ram` is the same) or the model on an SSD fixes it. Setup adds it itself on a rotational disk when the RAM holds the table (0.1.39; `--ple-ram full` from 0.1.44). |
 | `the engine said nothing for ... s during the request` or `... did not finish the request after it was stopped (STOP)` | Issue #481: the engine and the server lost step (the engine waits for its next command, the server for the request's end; GPU at 0 %, nothing in the log). The server ends the engine after 300 s without a line from it during a request (while a prompt is read: each chunk may take three times the previous one's time, the first one up to its tokens at 50 tok/s more), the request ends with an error and the next request starts the engine again. `"engine_silence_s": 600` in `strata-<model>.json` sets the time (0 = wait forever, as before). If you see it, please add the end of the engine log to #481. |
 | `the engine said nothing for ... s and used no CPU or disk in that time (frozen ...)` | Issue #1317: a quicker version of the check above for an engine that is not slow but stopped (a deadlock inside a CUDA call, a driver stall): after 90 s without a line, if the engine process has also used no CPU time and moved no disk bytes in that time, the server ends it and the next request starts it again. An engine that is silent but still working is never ended by this check, the server prints one note (`... but is still working; it is not ended`) and leaves it to `engine_silence_s`. `STRATA_ENGINE_STALL_S=180` sets the time, `0` turns the check off (it needs `psutil`, which setup installs). |
 | `out of memory: cudaFuncSetAttribute` in the log (IQ3_XXS, long prompt) | Fixed in engine 0.1.15: CUDA loaded a kernel's code when it was first needed, and mid-prompt there was no VRAM left for it. Run `START-HERE.bat` (Windows) or `./setup.sh` (Linux) once to update. |
@@ -1829,7 +1829,8 @@ the document, +0.4% on the chat. Details: `bench/results/2026-09-27-esp/`.
 - **RAM:** all 24,576 experts, pinned. The CPU computes the experts that are not on the GPU **in place**, at the same time
   as the GPU works on the cached ones (AVX-512 / AVX2 kernels, ggml's for the i-quants).
 - **SSD:** the 28.8 GB n-gram table, a few rows per token, read unbuffered past the OS cache (`--ple-io direct`, the
-  default, made for SSDs; on a rotational disk `--ple-io ram` keeps the table in RAM, #605). The engine reads the table
+  default, made for SSDs; on a rotational disk `--ple-ram full` keeps the table in RAM, #605). RAM the PC can spare can
+  sit in front of those reads: see "The n-gram table in RAM" below. The engine reads the table
   in the format the GGUF has it: IQ4_NL (the default table), Q4_0, Q5_0, Q5_1, Q8_0, FP8 (E4M3 with a scale) or BF16.
   Measured on 4,000 random rows against the checkpoint's own BF16 table, the mean per-row error is Q8_0 0.53%, FP8 2.64%,
   Q5_1 3.78%, Q5_0 4.25%, IQ4_NL 7.60%, Q4_1 7.80%, Q4_0 8.55% (a Q8_0 table is 54 GB, an IQ4_NL one 28.8 GB). On the Q2_0 model, 700 teacher-forced tokens, the mean KL against the BF16 table is 0.0117 (Q5_0), 0.0121 (Q5_1), 0.0125
@@ -1854,6 +1855,40 @@ the document, +0.4% on the chat. Details: `bench/results/2026-09-27-esp/`.
   against the FP16 prompt path (IQ3_XXS, `--prefill auto`): 8K prompt KL 0.042 (0.1.39: 0.054), top-1 agreement
   93.5% (92.2%); 32K prompt KL 0.020 (0.019), top-1 95.3% (95.0%) - the same band as before. `STRATA_RING_BYTES=0`
   restores 0.1.39's ring, loan and chunk choice.
+
+### The n-gram table in RAM (`--ple-ram`)
+
+The n-gram table (`per_layer_token_embd.weight`, 320,001,536 rows; 26.8 GiB as IQ4_NL, 90 bytes a row) is read from
+the SSD a few rows per token. `--ple-ram` puts RAM in front of those reads:
+
+| `--ple-ram` | What it does |
+|---|---|
+| `off` (the engine's default) | Only the small row cache of `--ple-row-cache` (1,048,576 rows, about 95 MB), as before. |
+| `0.5GiB`, `2GiB`, `4GiB`, `8GiB`, `16GiB` (any size) | The row cache sized in bytes: about 94 bytes a 90-byte row (the row, its key and its replacement bits), 8 rows a set, CLOCK replacement (rows that are read again stay; a row read once leaves first). Locked in RAM. |
+| `full` | The whole table in RAM: copied by large sequential reads (8 reads of 16 MiB at a time: seconds from an NVMe drive, where faulting a mapping in took about a minute), then locked. Rows are read from it directly. |
+| `auto` | The largest of `full`, 16, 8, 4, 2 and 0.5 GiB that fits the budget below, or `off`. |
+
+`--ple-io ram` is the same as `--ple-ram full` (it used to map the file and lock it at start).
+
+- **When.** The tier is set up after the expert arena, the resident experts and the VRAM tier have taken their memory,
+  and it fills in the background: the first requests read their rows from the SSD until their part of the table has
+  landed, so a start is not slower. The log says what was chosen and why (`PLE RAM tier: auto: the whole table (26.8
+  GiB) in RAM (room ...: ... available, ... kept free, ...)`), and one line when the copy is done.
+- **The budget is physical RAM, never the page file:** the RAM available at that moment, minus 15% of the PC's RAM
+  that always stays free, minus 1 GiB for the engine's later buffers; and never more than the commit headroom. Nothing
+  is planned on the page file, and the tier is locked so Windows does not page it out.
+- **A size that does not fit is lowered**, with a warning, to the largest of the sizes above that does (`WARNING: PLE
+  RAM tier: --ple-ram full does not fit, lowered to a 16 GiB row cache (...)`), or to `off`. It is never forced.
+- **Not with `--ple-io mmap`** (the OS file cache holds the table there). `auto` stays off in the low-RAM modes whose
+  experts are read through the OS file cache (`--mmap-experts`): that cache is the RAM `auto` would take. An explicit
+  size is used there too.
+- The full table is not registered with CUDA: Windows gives the GPU's shared memory about half of the RAM, and the
+  expert arena uses it.
+- **In the config:** `"ple_ram": "auto"` (or `"full"`, `"8GiB"`, `8`) in `strata-<model>.json` passes `--ple-ram` to
+  the engine (also in Strata's Settings page). Setup adds `--ple-ram auto` with engine 0.1.44 or newer, except in the
+  low-RAM modes, and `--ple-ram full` on a rotational disk when the RAM holds the table.
+- **`--stats`** splits the rows by tier: `ple io: N rows: X% RAM table, Y% row cache, Z% SSD (...)`, with the cache's
+  size and the copy's state.
 
 The full story, with measurements, bottlenecks and what comes next: **[docs/paper/Strata-Paper.pdf](paper/Strata-Paper.pdf)**.
 

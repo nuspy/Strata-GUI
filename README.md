@@ -188,7 +188,8 @@ you use all the time stay on the counter, and the rest waits in the pantry.
 
 - **The model is a team of 24,576 small specialists ("experts").** Each word needs only 10 of them.
 - **Your graphics card** keeps the few thousand experts that are used most often. **Your RAM** holds all of them,
-  and **your processor** works on the rest at the same time. **Your SSD** holds a big lookup table.
+  and **your processor** works on the rest at the same time. **Your SSD** holds a big lookup table; RAM the PC can
+  spare keeps the parts of it that are read most, or all of it.
 
 <p align="center"><img src="docs/media/guess-and-check.svg" width="860" alt="A small helper guesses the next words; the big model checks them all at once and keeps the right ones"></p>
 
