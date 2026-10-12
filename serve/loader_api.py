@@ -737,7 +737,12 @@ def _measure(svc, form: dict, share: float) -> None:
             f = dict(cand)
             left_ram = left_commit = None
             over = False
+            planned = real = None
             for attempt in range(3):
+                cfg = _cfg(svc) or {}
+                prof = L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
+                                       getattr(svc.engine, "info", None))
+                planned = L.plan(L.validate(f), prof, {**snapshot(svc, cfg, prof), "free_share": share})["commit"]["needed_mib"]
                 _wjob(svc, step=i, steps=len(cands), message=L.msg(
                     f"candidate {i}/{len(cands)}: loading with spec {f['spec']}, {f['max_context']:,} tokens",
                     f"candidato {i}/{len(cands)}: carico con spec {f['spec']}, {f['max_context']:,} token"))
@@ -748,6 +753,9 @@ def _measure(svc, form: dict, share: float) -> None:
                 if job.get("phase") != "ready":
                     raise RuntimeError((job.get("message") or {}).get("en") or "the model did not load")
                 mem = L.memory_status()
+                after = snapshot(svc, cfg, prof)               # the engine's own private bytes and VRAM, when known
+                real = ((after.get("engine_private") or 0) / L.MIB + (after.get("engine_vram_mib") or 0)) \
+                    if after.get("loaded") and after.get("engine_private") else None
                 left_ram = mem["avail_phys"] / mem["total_phys"] if mem.get("total_phys") else None
                 left_commit = mem["commit_avail"] / mem["commit_limit"] if mem.get("commit_limit") else None
                 over = any(x is not None and x < share for x in (left_ram, left_commit))
@@ -770,7 +778,10 @@ def _measure(svc, form: dict, share: float) -> None:
                             "prefill": cal.get("prefill"), "hit_rate": cal.get("hit_rate"),
                             "accept_rate": cal.get("accept_rate"),
                             "ram_left": None if left_ram is None else round(left_ram, 3),
-                            "commit_left": None if left_commit is None else round(left_commit, 3), "over": over})
+                            "commit_left": None if left_commit is None else round(left_commit, 3), "over": over,
+                            # the plan's commit next to what the engine really charges (private bytes + its VRAM)
+                            "commit_plan_gib": None if planned is None else round(planned / 1024, 1),
+                            "commit_real_gib": None if real is None else round(real / 1024, 1)})
             _wjob(svc, results=list(results))
         timed = [r for r in results if r["decode_plain"]]
         best = max(timed, key=lambda r: (r["decode_plain"], r["decode_reasoning"] or 0)) if timed else results[0]

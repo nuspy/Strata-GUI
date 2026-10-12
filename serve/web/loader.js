@@ -132,7 +132,7 @@ function buildLoader() {
         <div class="ld-buttons"><button type="button" class="st-btn st-btn--secondary" id="wz-measure">${esc(t("wz.measure"))}</button></div>
         <p class="ld-why" id="wz-measure-msg" role="status" aria-live="polite"></p>
         <div class="table-wrap" id="wz-results-wrap" hidden><table class="st-table"><thead><tr><th>spec</th><th class="num">${esc(t("wz.r.ctx"))}</th>
-          <th class="num">${esc(t("wz.r.plain"))}</th><th class="num">${esc(t("wz.r.reason"))}</th><th class="num">${esc(t("wz.r.hit"))}</th></tr></thead>
+          <th class="num">${esc(t("wz.r.plain"))}</th><th class="num">${esc(t("wz.r.reason"))}</th><th class="num">${esc(t("wz.r.hit"))}</th><th class="num">${esc(t("wz.r.commit"))}</th></tr></thead>
           <tbody id="wz-results"></tbody></table></div></li>
       <li><h3 class="card-title">${esc(t("wz.s6"))}</h3>
         <div class="ld-buttons"><button type="button" class="st-btn st-btn--primary" id="wz-save">${esc(t("wz.save"))}</button></div>
@@ -402,7 +402,8 @@ function renderResults(job) {
   $("wz-results-wrap").hidden = !rs.length;
   $("wz-results").innerHTML = rs.map((r) => `<tr${job.best && job.best.spec === r.spec && job.best.max_context === r.max_context ? ' class="is-best"' : ""}><td>${r.spec}</td>` +
     `<td class="num">${ctxLabel(r.max_context)}</td><td class="num">${r.decode_plain == null ? "–" : fmt(r.decode_plain, 1)}</td>` +
-    `<td class="num">${r.decode_reasoning == null ? "–" : fmt(r.decode_reasoning, 1)}</td><td class="num">${r.hit_rate == null ? "–" : `${fmt(r.hit_rate * 100, 1)}%`}</td></tr>`).join("");
+    `<td class="num">${r.decode_reasoning == null ? "–" : fmt(r.decode_reasoning, 1)}</td><td class="num">${r.hit_rate == null ? "–" : `${fmt(r.hit_rate * 100, 1)}%`}</td>` +
+    `<td class="num">${r.commit_real_gib == null ? "–" : `${fmt(r.commit_real_gib, 1)} / ${fmt(r.commit_plan_gib, 1)}`}</td></tr>`).join("");
 }
 async function wizSave() {
   if (!WZ.out) return;
