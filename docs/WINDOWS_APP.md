@@ -16,14 +16,15 @@ the .NET 8 Desktop Runtime and the Edge WebView2 Runtime, which Windows 11 inclu
   through the job, and reports the RAM available before and after.
 - **One instance.** Starting the app a second time brings the first window back. `StrataPannello.exe --spegni` tells
   the running app to switch Strata off.
-- **A server is already running** (on any port): the app offers *Collegati al server in esecuzione* or *Chiudi il
-  server attuale e avvia con un profilo*.
+- **A server is already running** (on any port): the app offers *Collegati al server in esecuzione* or *Cambia modello* (choose the model,
+  then only that server is stopped and the new one started). The start dialog asks for the models folder first,
+  preselects the model used last time and has *VRAM da lasciare libera*.
 - **Tests.** `desktop\test_app.ps1 -Porta 7291 -Config <a copy of a run config>` runs the app with the mock engine
   (`--mock --porta N`) and covers start, close-to-tray, the second instance and `--spegni`. It never touches port 7232.
 
 ## Load profiles
 
-The Loader (web app, *Carica modello* tab) saves named load profiles to `data\loader\profiles.json`, which git ignores.
+The Loader (web app, *Carica modello* tab) saves named load profiles per user, in `%APPDATA%\StrataPannello\profiles.json` (see [README-FORK.md](../README-FORK.md)).
 A profile holds the engine settings and the port. *Valori sicuri* is built in and cannot be deleted. One profile is the
 **default**: *Valori sicuri* until you pick another. A profile's settings are written to `<run config>.run-<port>.json`
 next to the base config, and the server started with it uses that file.

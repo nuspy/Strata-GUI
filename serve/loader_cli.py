@@ -2,17 +2,22 @@
 app (desktop/StrataApp).  Every command prints one JSON object on stdout (Italian messages under "*_it" keys).
 
   profiles
-      the saved load profiles (data/loader/profiles.json; "Valori sicuri" built in) and the default one
-  resolve --base CFG [--profile NAME] [--port N] [--model SHARD1] [--check-only]
+      the saved load profiles (per user: serve/loader.py user_data_dir; "Valori sicuri" built in and computed for this
+      PC) and the default one
+  resolve --base CFG [--profile NAME] [--port N] [--model SHARD1|NAME] [--vram-reserve-mib N] [--check-only]
       the run config of a profile (the default one without --profile; --port overrides the profile's port, --model
       its model): checked like the Loader page (the form, the model ready, then VRAM / RAM / commit with 15% of the
       RAM and of the commit limit kept free) and written next to the base config as <base>.run-<port>.json; "files"
       lists what it needs on the disk.  Exit 0 fine, 1 unknown profile (the names are listed), 2 does not fit (why),
-      3 invalid values, a model that is not ready, or the base config
+      3 invalid values, no model, an incompatible model or the base config, 4 a model to prepare (how is said)
   models [--base CFG] [--rescan]
       the models folder and its models with their status for Strata (ready / prepare / incompatible and why)
   models-dir [--set PATH]
       the models folder (set: checked that it exists and can be read, then saved with the profiles)
+  default-model [--set MODEL | --clear]
+      the default server model (Avvia-Strata.ps1 without --model and without a profile that names one)
+  prepare --model MODEL [--dry]
+      prepare a compatible model (its pack and MTP runtime) here, its log printed as it goes
   running [--ports 7232,7300]
       the Strata servers of this folder that answer: the pid files in logs/ (strata-orca*.pid) and a /health probe on
       their ports, on the given ports and on every profile's port
