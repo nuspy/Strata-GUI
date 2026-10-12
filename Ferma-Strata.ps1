@@ -59,14 +59,15 @@ function RamDisponibileGiB {
     return [math]::Round([double]$os.FreePhysicalMemory / 1MB, 1)
 }
 $script:mieiMotori = $null          # con il server noto: solo i SUOI motori (altri server possono essere attivi)
+$script:percorsiMotore = @()        # i percorsi COMPLETI del motore e dell'encoder (dalla configurazione), mai il nome
 function Motori {
-    # i motori di QUESTA cartella (strata.exe, strata-vision.exe), anche se rimasti senza server
-    $tutti = @(Get-CimInstance Win32_Process -Filter "Name='strata.exe' OR Name='strata-vision.exe'" |
-               Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+    # i processi del motore riconosciuti dal percorso completo dell'eseguibile (strata.exe e strata-vision.exe della
+    # configurazione): mai dal nome, che altri programmi possono avere (l'app di Windows, per esempio)
+    $tutti = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($script:percorsiMotore -icontains $_.ExecutablePath) })
     if ($null -ne $script:mieiMotori) { return @($tutti | Where-Object { $script:mieiMotori -contains [int]$_.ProcessId }) }
-    # senza un server noto: solo gli ORFANI (il loro server non c'e' piu'). Il motore di un altro server Strata
-    # ancora vivo (un'altra porta) non si tocca mai.
-    return @($tutti | Where-Object { -not (E-Server-Strata ([int]$_.ParentProcessId)) })
+    # senza un server noto: solo gli ORFANI, il cui processo padre non esiste piu'. Il motore di un server ancora vivo
+    # (un'altra porta, un altro programma) non si tocca mai.
+    return @($tutti | Where-Object { -not (Get-Process -Id ([int]$_.ParentProcessId) -ErrorAction SilentlyContinue) })
 }
 function Processo-In-Ascolto([int]$porta) {
     try {
@@ -88,6 +89,10 @@ $Porta = 7232
 try {
     $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($cfg.PSObject.Properties['port'] -and $cfg.port) { $Porta = [int]$cfg.port }
+    $cwd = if ($cfg.PSObject.Properties['cwd'] -and $cfg.cwd) { [string]$cfg.cwd } else { $Root }
+    $exe = [string]$cfg.exe
+    if ($exe -and -not [System.IO.Path]::IsPathRooted($exe)) { $exe = [System.IO.Path]::GetFullPath((Join-Path $cwd $exe)) }
+    if ($exe) { $script:percorsiMotore = @($exe, (Join-Path (Split-Path $exe -Parent) 'strata-vision.exe')) }
 } catch { }
 if ($Port) { $Porta = $Port }
 
@@ -98,7 +103,8 @@ if (Test-Path -LiteralPath $PidFile) {
     try {
         $info = Get-Content -LiteralPath $PidFile -Raw | ConvertFrom-Json
         $pp = Get-Process -Id ([int]$info.pid) -ErrorAction Stop
-        if ([string]$pp.StartTime.ToUniversalTime().Ticks -eq [string]$info.avvio) {
+        $portaFile = if ($info.PSObject.Properties['porta'] -and $info.porta) { [int]$info.porta } else { 7232 }
+        if ([string]$pp.StartTime.ToUniversalTime().Ticks -eq [string]$info.avvio -and $portaFile -eq $Porta) {
             $serverPid = [int]$info.pid; $modo = [string]$info.modo
         }
     } catch { }
@@ -112,8 +118,10 @@ if (-not $serverPid) {
 }
 if ($serverPid) {
     # i motori figli di questo server: gli unici da aspettare o terminare
+    # (riconosciuti dal percorso completo dell'eseguibile, non dal nome)
     $script:mieiMotori = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$serverPid" |
-                           Where-Object { $_.Name -in @('strata.exe', 'strata-vision.exe') } | ForEach-Object { [int]$_.ProcessId })
+                           Where-Object { $_.ExecutablePath -and ($script:percorsiMotore -icontains $_.ExecutablePath) } |
+                           ForEach-Object { [int]$_.ProcessId })
 }
 $motori = @(Motori)
 if (-not $serverPid -and $motori.Count -eq 0) {

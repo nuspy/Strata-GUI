@@ -64,3 +64,8 @@ build-vision-cuda12.bat
 
 # the Loader view's calibration (serve/loader.py): measured on this PC
 /data/loader/
+
+# the Windows app (desktop/build.ps1): build output
+/desktop/dist/
+/desktop/StrataApp/bin/
+/desktop/StrataApp/obj/

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- StrataPannello.exe: Strata in its own window (WebView2) instead of the browser, with a notification-area icon.
+       Build: desktop\build.ps1 (dotnet publish, framework-dependent, one folder: desktop\dist\Strata). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>StrataPannello</AssemblyName>
+    <RootNamespace>StrataApp</RootNamespace>
+    <ApplicationIcon>strata.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Product>Strata</Product>
+    <Version>1.0.0</Version>
+    <SatelliteResourceLanguages>it;en</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3485.44" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="strata.ico" />
+  </ItemGroup>
+</Project>

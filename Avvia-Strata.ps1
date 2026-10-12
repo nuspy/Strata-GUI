@@ -403,8 +403,14 @@ if (Test-Path -LiteralPath $PidFile) {
     } catch { }
     if (-not $Prova) { Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue }
 }
-$orfani = @(Get-CimInstance Win32_Process -Filter "Name='strata.exe' OR Name='strata-vision.exe'" |
-            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+# un motore ORFANO: il percorso completo del motore della configurazione (mai il nome: anche l'app di Windows e
+# altri programmi possono chiamarsi cosi') e nessun processo padre vivo; il motore di un server vivo non conta qui
+$percorsiMotore = @()
+$exeMotore = Percorso-Assoluto ([string]$cfg.exe) $Cwd
+if ($exeMotore) { $percorsiMotore = @($exeMotore, (Join-Path (Split-Path $exeMotore -Parent) 'strata-vision.exe')) }
+$orfani = @(Get-CimInstance Win32_Process |
+            Where-Object { $_.ExecutablePath -and ($percorsiMotore -icontains $_.ExecutablePath) -and
+                           -not (Get-Process -Id ([int]$_.ParentProcessId) -ErrorAction SilentlyContinue) })
 if ($orfani.Count -gt 0) {
     Errore "c'e' gia' un motore Strata attivo senza server (PID $(($orfani | ForEach-Object ProcessId) -join ', ')): usa Ferma-Strata.ps1."
     Esci 1

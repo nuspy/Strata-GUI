@@ -39,8 +39,21 @@ def profiles_doc(base_cfg: dict | None = None) -> dict:
     safe = L.safe_profile(saved)
     items = [safe, *L.load_store("profiles")]
     return {"items": [{"id": x["id"], "name": x["name"], "builtin": bool(x.get("builtin")),
-                       "port": (x.get("data") or {}).get("form", {}).get("port", 7232)} for x in items],
+                       "port": (x.get("data") or {}).get("form", {}).get("port", 7232),
+                       "summary": summary(x.get("data") or {})} for x in items],
             "default": L.default_id(), "_full": items}
+
+
+def summary(data: dict) -> str:
+    """A profile in one line, as the page's dropdown shows it: "256K · q4_0 · spec 4 · VRAM ~25.5 GB · ~180 tok/s"."""
+    f, s = data.get("form") or {}, data.get("summary") or {}
+    ctx = f.get("max_context")
+    bits = [f"{ctx // 1024}K" if isinstance(ctx, int) else None, f.get("kv"),
+            (f"spec {f.get('spec')}" if f.get("mtp") else "senza MTP") if f else None,
+            f"VRAM ~{s['vram_gib']:.1f} GB" if isinstance(s.get("vram_gib"), (int, float)) else None,
+            f"~{s['decode']:.0f} tok/s" if isinstance(s.get("decode"), (int, float)) else None,
+            f":{f['port']}" if f.get("port") not in (None, 7232) else None]
+    return " · ".join(b for b in bits if b)
 
 
 def find_profile(doc: dict, name: str | None) -> dict | None:

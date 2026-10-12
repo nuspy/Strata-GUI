@@ -1,0 +1,66 @@
+// StrataPannello.exe - Strata in its own window. One instance: a second start brings the first one's window back.
+namespace StrataApp;
+
+internal sealed class Options
+{
+    public int? Port;                 // --porta N (tests and a second server): else the profile's port
+    public bool Mock;                 // --mock: the mock engine on --porta, started directly (no script, no model)
+    public string? Profile;           // --profilo "nome": else the default profile
+    public bool Now;                  // --subito: no profile chooser
+    public bool Quit;                 // --spegni: tell the running StrataPannello.exe to switch Strata off (Spegni), then exit
+    public string? Root;              // --root DIR: the Strata folder (else found upward from the exe)
+    public string BaseConfig = "strata-orca-iq3_xxs.json";
+
+    public static Options Parse(string[] args)
+    {
+        var o = new Options();
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i].ToLowerInvariant();
+            string? next = i + 1 < args.Length ? args[i + 1] : null;
+            switch (a)
+            {
+                case "--porta": case "--port": if (int.TryParse(next, out int p) && p is > 0 and < 65536) o.Port = p; i++; break;
+                case "--mock": o.Mock = true; break;
+                case "--profilo": case "--config": o.Profile = next; i++; break;
+                case "--subito": o.Now = true; break;
+                case "--spegni": o.Quit = true; break;
+                case "--root": o.Root = next; i++; break;
+                case "--base": if (next != null) o.BaseConfig = next; i++; break;
+            }
+        }
+        return o;
+    }
+
+    public string InstanceName => Mock ? $"Local\\StrataApp.mock.{Port}" : "Local\\StrataApp";
+}
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var opts = Options.Parse(args);
+        using var mutex = new Mutex(true, opts.InstanceName, out bool first);
+        if (!first)
+        {
+            try { EventWaitHandle.OpenExisting(opts.InstanceName + (opts.Quit ? ".quit" : ".show")).Set(); } catch { /* it is closing */ }
+            return 0;
+        }
+        if (opts.Quit) return 0;                          // nothing runs: nothing to switch off
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, opts.InstanceName + ".show");
+        using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, opts.InstanceName + ".quit");
+        ApplicationConfiguration.Initialize();
+        string? root = ServerHost.FindRoot(opts.Root);
+        if (root == null)
+        {
+            MessageBox.Show("Non trovo la cartella di Strata (quella con Avvia-Strata.ps1). Avvia StrataPannello.exe dalla sua " +
+                            "cartella dist dentro Strata, oppure con --root \"cartella\".", "Strata",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+        Application.Run(new MainForm(opts, new ServerHost(root, opts), show, quit));
+        GC.KeepAlive(mutex);
+        return 0;
+    }
+}
