@@ -75,8 +75,15 @@ internal sealed class MainForm : Form
     private void Line(string text)
     {
         if (IsDisposed) return;
-        if (InvokeRequired) { BeginInvoke(() => Line(text)); return; }
+        if (InvokeRequired) { Ui(() => Line(text)); return; }
         log.AppendText(text.TrimEnd() + Environment.NewLine);
+    }
+
+    /// On the window's thread, unless the window is gone (a server's exit can arrive while the app closes).
+    private void Ui(Action a)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(a); } catch (InvalidOperationException) { /* closing */ }
     }
 
     // ------------------------------------------------------------------ start or attach
@@ -125,13 +132,13 @@ internal sealed class MainForm : Form
         loading.Visible = true; web.Visible = false; bar.Visible = true;
         if (model != null) AppState.SetLastModel(model);
         int gen = ++generation;                           // an earlier server's exit (a restart) is not this one's
-        host.Start(profile, port, model, vramGb, Line, code => BeginInvoke(() => OnExit(gen, code)));
+        host.Start(profile, port, model, vramGb, Line, code => Ui(() => OnExit(gen, code)));
         await WaitAndShow(attached: false);
     }
 
     private void OnExit(int gen, int code)
     {
-        if (exiting || gen != generation) return;
+        if (exiting || restarting || gen != generation) return;
         if (!ready) { _ = FallBack(code); return; }
         Fail($"Il server Strata si è chiuso (codice {code}).", exit: true);
     }
@@ -168,6 +175,7 @@ internal sealed class MainForm : Form
     {
         if (restarting || exiting) return;
         restarting = true;
+        generation++;                                     // the server stopped here is not "the server closed"
         try
         {
             ShowWindow();
