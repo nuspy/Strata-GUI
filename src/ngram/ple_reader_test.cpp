@@ -327,7 +327,10 @@ void ple_ram_budget() {
         {"auto, 30 GiB available", req(M::Auto), budget(30), K::Cache, 8 * G, false},
         {"auto, 22 GiB available", req(M::Auto), budget(22), K::Cache, G / 2, false},
         {"auto, 20 GiB available", req(M::Auto), budget(20), K::Off, 0, false},
-        {"auto, the commit headroom decides", req(M::Auto), budget(100, 10), K::Cache, 8 * G, false},
+        // the same 15% (19.2 GiB) + planned is kept free in the commit headroom too: 30 - 20.2 = 9.8 -> 8 GiB
+        {"auto, the commit headroom decides", req(M::Auto), budget(100, 30), K::Cache, 8 * G, false},
+        // 12/10/2026 on the 14900K: 46.3 GiB available but only 20.4 GiB of commit left -> no tier (was 16 GiB)
+        {"auto, commit nearly full", req(M::Auto), budget(46.3, 20.4), K::Off, 0, false},
         {"full, fits", req(M::Full), budget(60), K::Full, full, false},
         {"full, lowered", req(M::Full), budget(40), K::Cache, 16 * G, true},
         {"4 GiB, fits", req(M::Bytes, 4 * G), budget(30), K::Cache, 4 * G, false},

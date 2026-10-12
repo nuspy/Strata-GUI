@@ -110,7 +110,10 @@ uint64_t ple_ram_room(const PleRamBudget& b) {
     const uint64_t reserve = (uint64_t) ((double) b.total_phys * b.reserve_frac);
     const uint64_t take = reserve + b.planned;
     uint64_t room = b.avail_phys > take ? b.avail_phys - take : 0;
-    if (b.commit_avail != ~0ull) room = std::min(room, b.commit_avail > b.planned ? b.commit_avail - b.planned : 0);
+    // Lo stesso margine anche sulla memoria impegnata (RAM + file di paging): su Windows la VRAM si conta lì, e un
+    // tier che la riempie fino al limite lascia gli altri processi (e il motore) senza memoria — il 12/10/2026 «auto»
+    // aveva scelto 16 GiB lasciando 4.7 GiB su 143.6. Il file di paging non deve mai crescere per far posto al tier.
+    if (b.commit_avail != ~0ull) room = std::min(room, b.commit_avail > take ? b.commit_avail - take : 0);
     return room;
 }
 
