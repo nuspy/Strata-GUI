@@ -32,6 +32,7 @@ def main() -> int:
     ap.add_argument("--url", default="http://127.0.0.1:7299/")
     ap.add_argument("--out", required=True)
     ap.add_argument("--lang", default="it")
+    ap.add_argument("--models", help="the models folder to set first (a fresh STRATA_LOADER_DATA has none)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -45,6 +46,10 @@ def main() -> int:
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(a.url + "#loader")
+            if a.models:                          # the models folder first (the Loader asks for it until it is set)
+                page.evaluate("""async (d) => fetch('loader/models', {method: 'POST', headers: {'Content-Type':
+                    'application/json'}, body: JSON.stringify({action: 'set_dir', path: d})})""", a.models)
+                page.reload()
             page.wait_for_selector("#ld-meters .ld-meter", timeout=15000)
             page.wait_for_timeout(500)
             no_hscroll(page, f"loader {w}", w)

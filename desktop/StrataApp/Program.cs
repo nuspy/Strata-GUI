@@ -9,7 +9,8 @@ internal sealed class Options
     public bool Now;                  // --subito: no profile chooser
     public bool Quit;                 // --spegni: tell the running StrataPannello.exe to switch Strata off (Spegni), then exit
     public string? Root;              // --root DIR: the Strata folder (else found upward from the exe)
-    public string BaseConfig = "strata-orca-iq3_xxs.json";
+    public string BaseConfig = "strata-orca-iq3_xxs.json";   // optional: without it the chosen model's settings write one
+    public bool DialogOnly;
 
     public static Options Parse(string[] args)
     {
@@ -27,12 +28,16 @@ internal sealed class Options
                 case "--spegni": o.Quit = true; break;
                 case "--root": o.Root = next; i++; break;
                 case "--base": if (next != null) o.BaseConfig = next; i++; break;
+                // tests: the per-user Loader files (models folder, profiles) in another folder; the CLI and the
+                // scripts this app starts inherit it
+                case "--dati": if (next != null) Environment.SetEnvironmentVariable("STRATA_LOADER_DATA", Path.GetFullPath(next)); i++; break;
+                case "--solo-dialogo": o.DialogOnly = true; break;   // tests: show the start dialog, then exit
             }
         }
         return o;
     }
 
-    public string InstanceName => Mock ? $"Local\\StrataApp.mock.{Port}" : "Local\\StrataApp";
+    public string InstanceName => DialogOnly ? "Local\\StrataApp.dialog" : Mock ? $"Local\\StrataApp.mock.{Port}" : "Local\\StrataApp";
 }
 
 internal static class Program
@@ -58,6 +63,13 @@ internal static class Program
                             "cartella dist dentro Strata, oppure con --root \"cartella\".", "Strata",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
+        }
+        if (opts.DialogOnly)
+        {
+            using var dlg = new StartForm(new ServerHost(root, opts), opts.Profile, opts.Port, AppState.LastModel());
+            dlg.StartPosition = FormStartPosition.CenterScreen;
+            Application.Run(dlg);
+            return 0;
         }
         Application.Run(new MainForm(opts, new ServerHost(root, opts), show, quit));
         GC.KeepAlive(mutex);

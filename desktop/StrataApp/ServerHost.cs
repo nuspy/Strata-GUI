@@ -9,7 +9,13 @@ using System.Text.Json;
 
 namespace StrataApp;
 
-internal sealed record Profile(string Id, string Name, int Port, string Summary, bool Builtin);
+internal sealed record Profile(string Id, string Name, int Port, string Summary, bool Builtin, string Model = "", int? VramReserveMib = null);
+internal sealed record ModelInfo(string Id, string Name, string Status, string Reason, string Quant, double SizeGb, string Publisher, bool Current)
+{
+    public string StatusIt => Status switch { "ready" => "Pronto", "prepare" => "Da preparare", _ => "Non compatibile" };
+    public override string ToString() => $"[{StatusIt}]  {Name}  —  {(Publisher.Length > 0 ? Publisher + " · " : "")}{Quant} · {SizeGb:0.#} GB";
+}
+internal sealed record ModelsState(string? Dir, bool DirSet, bool DirOk, string? DirError, List<string> Suggestions, List<ModelInfo> Models, string? DefaultModel);
 internal sealed record RunningServer(int Port, int? Pid, string? Profile, string? Model, bool Loaded, string Url);
 
 internal sealed class ServerHost : IDisposable
@@ -52,6 +58,9 @@ internal sealed class ServerHost : IDisposable
         return (p.ExitCode, doc.RootElement.Clone());
     }
 
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
     public (List<Profile> items, string defaultId) Profiles()
     {
         var (_, j) = Cli("profiles", "--base", BaseConfig);
@@ -59,9 +68,48 @@ internal sealed class ServerHost : IDisposable
         foreach (var x in j.GetProperty("items").EnumerateArray())
             list.Add(new Profile(x.GetProperty("id").GetString()!, x.GetProperty("name").GetString()!,
                                  x.TryGetProperty("port", out var pt) && pt.ValueKind == JsonValueKind.Number ? pt.GetInt32() : 7232,
-                                 x.TryGetProperty("summary", out var s) ? s.GetString() ?? "" : "",
-                                 x.TryGetProperty("builtin", out var b) && b.GetBoolean()));
+                                 Str(x, "summary") ?? "",
+                                 x.TryGetProperty("builtin", out var b) && b.GetBoolean(),
+                                 Str(x, "model") ?? "",
+                                 x.TryGetProperty("vram_reserve_mib", out var vr) && vr.ValueKind == JsonValueKind.Number ? vr.GetInt32() : null));
         return (list, j.GetProperty("default").GetString() ?? "builtin:safe");
+    }
+
+    // ------------------------------------------------------------------ the models folder (serve/models.py)
+    public ModelsState Models(bool rescan = false)
+    {
+        var args = new List<string> { "models", "--base", BaseConfig };
+        if (rescan) args.Add("--rescan");
+        var (_, j) = Cli(args.ToArray());
+        var models = new List<ModelInfo>();
+        foreach (var m in j.GetProperty("models").EnumerateArray())
+        {
+            string reason = m.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.Object ? Str(r, "it") ?? "" : "";
+            models.Add(new ModelInfo(Str(m, "id")!, Str(m, "name") ?? "", Str(m, "status") ?? "incompatible", reason,
+                                     Str(m, "quant") ?? "", m.TryGetProperty("size_gb", out var g) && g.ValueKind == JsonValueKind.Number ? g.GetDouble() : 0,
+                                     Str(m, "publisher") ?? "", m.TryGetProperty("current", out var c) && c.ValueKind == JsonValueKind.True));
+        }
+        var sugg = new List<string>();
+        if (j.TryGetProperty("suggestions", out var ss) && ss.ValueKind == JsonValueKind.Array)
+            foreach (var s in ss.EnumerateArray()) if (Str(s, "path") is { } p) sugg.Add(p);
+        string? dirErr = j.TryGetProperty("dir_error", out var de) && de.ValueKind == JsonValueKind.Object ? Str(de, "it") : null;
+        var (_, d) = Cli("default-model");
+        return new ModelsState(Str(j, "dir"), j.TryGetProperty("dir_set", out var ds) && ds.ValueKind == JsonValueKind.True,
+                               j.TryGetProperty("dir_ok", out var dk) && dk.ValueKind == JsonValueKind.True, dirErr, sugg, models,
+                               Str(d, "model"));
+    }
+
+    /// The models folder: checked (exists, readable) and saved per user; null when fine, else why (Italian).
+    public string? SetModelsDir(string path)
+    {
+        var (code, j) = Cli("models-dir", "--set", path);
+        return code == 0 ? null : Str(j, "error_it") ?? $"cartella non accettata (codice {code})";
+    }
+
+    public string? SetDefaultModel(string id)
+    {
+        var (code, j) = Cli("default-model", "--set", id);
+        return code == 0 ? null : Str(j, "error_it") ?? $"non impostato (codice {code})";
     }
 
     public List<RunningServer> Running(int extraPort)
@@ -82,9 +130,12 @@ internal sealed class ServerHost : IDisposable
     }
 
     /// The profile checked like the Loader (form, VRAM / RAM / commit): null when it fits, else the Italian reasons.
-    public string? Check(string profile, int port)
+    public string? Check(string profile, int port, string? model = null, double? vramGb = null)
     {
-        var (code, j) = Cli("resolve", "--base", BaseConfig, "--profile", profile, "--port", port.ToString(), "--check-only");
+        var args = new List<string> { "resolve", "--base", BaseConfig, "--profile", profile, "--port", port.ToString(), "--check-only" };
+        if (!string.IsNullOrEmpty(model)) { args.Add("--model"); args.Add(model); }
+        if (vramGb is double g) { args.Add("--vram-reserve-mib"); args.Add(((int)Math.Round(g * 1024)).ToString()); }
+        var (code, j) = Cli(args.ToArray());
         if (code == 0) return null;
         if (j.TryGetProperty("problems_it", out var pr) && pr.GetArrayLength() > 0)
             return string.Join("\n\n", pr.EnumerateArray().Select(x => "• " + x.GetString()));
@@ -103,7 +154,13 @@ internal sealed class ServerHost : IDisposable
 
     /// Avvia-Strata.ps1 with the profile, bound to this window's Job Object (closing the job ends the script, the
     /// server and the engine); every line it prints goes to onLine.
-    public void Start(string profile, int port, Action<string> onLine, Action<int> onExit)
+    private static IEnumerable<string> ModelArgs(string? model, double? vramGb)
+    {
+        if (!string.IsNullOrEmpty(model)) { yield return "--model"; yield return model; }
+        if (vramGb is double g) { yield return "--vram-libera"; yield return g.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+    }
+
+    public void Start(string profile, int port, string? model, double? vramGb, Action<string> onLine, Action<int> onExit)
     {
         Port = port; ProfileName = profile;
         job ??= new JobObject();
@@ -119,7 +176,7 @@ internal sealed class ServerHost : IDisposable
         {
             psi = new ProcessStartInfo(PowerShell());
             foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"),
-                                      "--config", profile, "--port", port.ToString(), "-SenzaBrowser" })
+                                      "--config", profile, "--port", port.ToString(), "-SenzaBrowser" }.Concat(ModelArgs(model, vramGb)))
                 psi.ArgumentList.Add(a);
         }
         psi.WorkingDirectory = Root; psi.UseShellExecute = false; psi.CreateNoWindow = true;
@@ -138,11 +195,11 @@ internal sealed class ServerHost : IDisposable
     private static int SafeExitCode(Process p) { try { return p.ExitCode; } catch { return -1; } }
 
     /// "Avvia solo server": the script in the background (-Sfondo), no window, no tray icon; not bound to this app.
-    public void StartHeadless(string profile, int port)
+    public void StartHeadless(string profile, int port, string? model = null, double? vramGb = null)
     {
         var psi = new ProcessStartInfo(PowerShell()) { WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"),
-                                  "--config", profile, "--port", port.ToString(), "-Sfondo", "-SenzaBrowser" })
+                                  "--config", profile, "--port", port.ToString(), "-Sfondo", "-SenzaBrowser" }.Concat(ModelArgs(model, vramGb)))
             psi.ArgumentList.Add(a);
         Process.Start(psi);
     }

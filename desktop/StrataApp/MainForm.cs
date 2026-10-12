@@ -20,7 +20,6 @@ internal sealed class MainForm : Form
     private readonly TextBox log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 9.5f), BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(27, 31, 35), ForeColor = Color.FromArgb(230, 233, 236) };
     private readonly NotifyIcon tray = new();
     private bool exiting, ready;
-    private readonly string statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Strata", "app-state.json");
 
     public MainForm(Options opts, ServerHost host, EventWaitHandle showSignal, EventWaitHandle quitSignal)
     {
@@ -87,11 +86,14 @@ internal sealed class MainForm : Form
         if (opts.Mock) running = running.Where(s => s.Port == wanted).ToList();
         string? profile = opts.Profile;
         int port = wanted;
+        string? model = null;
+        double? vramGb = null;
+        bool chosen = false;
         if (running.Count > 0)
         {
             var s = running[0];
             var attach = new TaskDialogButton("Collegati al server in esecuzione");
-            var restart = new TaskDialogButton("Chiudi il server attuale e avvia con un profilo");
+            var restart = new TaskDialogButton("Cambia modello (spegne quel server e ne avvia uno nuovo)");
             var page = new TaskDialogPage
             {
                 Caption = "Strata", Heading = "Strata è già acceso",
@@ -102,19 +104,24 @@ internal sealed class MainForm : Form
             var r = TaskDialog.ShowDialog(this, page);
             if (r == attach) { host.Attach(s); await WaitAndShow(attached: true); return; }
             if (r != restart) { exiting = true; Close(); return; }
+            // "Cambia modello": the model first, then that server (only its own tree: unload, then its pid file / port)
+            using var pick = new StartForm(host, s.Profile ?? profile, s.Port, AppState.LastModel());
+            if (pick.ShowDialog(this) != DialogResult.OK) { exiting = true; Close(); return; }
             title.Text = "Spengo il server attuale…";
             host.Attach(s);
             await host.Stop();
-            port = s.Port;
+            profile = pick.ProfileName; port = pick.Port; model = pick.ModelId; vramGb = pick.VramGb;
+            chosen = true;
         }
-        if (!opts.Now || profile == null)
+        if (!chosen && (!opts.Now || profile == null))
         {
-            using var f = new StartForm(host, profile, opts.Port);
+            using var f = new StartForm(host, profile, opts.Port, AppState.LastModel());
             if (f.ShowDialog(this) != DialogResult.OK) { exiting = true; Close(); return; }
-            profile = f.ProfileName; port = f.Port;
+            profile = f.ProfileName; port = f.Port; model = f.ModelId; vramGb = f.VramGb;
             if (f.Headless)
             {
-                host.StartHeadless(profile!, port);
+                AppState.SetLastModel(model);
+                host.StartHeadless(profile!, port, model, vramGb);
                 MessageBox.Show(this, $"Il server parte in sfondo con il profilo «{profile}» sulla porta {port}, senza finestra.\n\n" +
                                       $"Indirizzo: http://127.0.0.1:{port}/  (controllo: /health)\nPer fermarlo: Ferma-Strata.ps1 --port {port}",
                                 "Strata - solo server", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -125,7 +132,7 @@ internal sealed class MainForm : Form
         {
             title.Text = "Controllo memoria e VRAM…";
             sub.Text = $"Profilo «{profile}» · porta {port}: gli stessi controlli del Loader (15% della RAM e del commit liberi).";
-            string? problem = await Task.Run(() => host.Check(profile!, port));
+            string? problem = await Task.Run(() => host.Check(profile!, port, model, vramGb));
             if (problem != null)
             {
                 MessageBox.Show(this, "Strata non si avvia con questo profilo:\n\n" + problem, "Strata - memoria insufficiente",
@@ -135,7 +142,8 @@ internal sealed class MainForm : Form
         }
         title.Text = "Avvio di Strata…";
         sub.Text = $"Profilo «{profile}» · porta {port}. Il modello si carica in un minuto o due; chiudere questa finestra lo lascia acceso nell'area di notifica.";
-        host.Start(profile!, port, Line, code => BeginInvoke(() => OnExit(code)));
+        if (model != null) AppState.SetLastModel(model);
+        host.Start(profile!, port, model, vramGb, Line, code => BeginInvoke(() => OnExit(code)));
         await WaitAndShow(attached: false);
     }
 
@@ -180,8 +188,20 @@ internal sealed class MainForm : Form
         }
         catch (Exception e)
         {
-            Fail("WebView2 non è disponibile (" + e.Message + "). Installa «Microsoft Edge WebView2 Runtime» oppure usa il " +
-                 $"browser: http://127.0.0.1:{host.Port}/", exit: false);
+            // no WebView2 runtime (Windows 10 without Edge's runtime, a damaged install): the browser instead
+            ShowWindow();
+            var url = $"http://127.0.0.1:{host.Port}/";
+            if (MessageBox.Show(this, "WebView2 non è disponibile (" + e.Message + ").\n\nStrata è acceso: aprirlo nel browser?\n" +
+                                      $"({url} - per la finestra integrata installa «Microsoft Edge WebView2 Runtime»)",
+                                "Strata", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            {
+                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+            }
+            title.Text = "Strata è acceso";
+            sub.Text = $"Aperto nel browser: {url}. L'icona nell'area di notifica lo spegne (tasto destro → Spegni).";
+            bar.Visible = false;
+            ready = true;
+            tray.Text = $"Strata · porta {host.Port}";
             return;
         }
         var core = web.CoreWebView2;
@@ -216,9 +236,9 @@ internal sealed class MainForm : Form
     private void HeadlessFromTray()
     {
         ShowWindow();
-        using var f = new StartForm(host, host.ProfileName, null, headlessOnly: true);
+        using var f = new StartForm(host, host.ProfileName, null, AppState.LastModel(), headlessOnly: true);
         if (f.ShowDialog(this) != DialogResult.OK) return;
-        host.StartHeadless(f.ProfileName!, f.Port);
+        host.StartHeadless(f.ProfileName!, f.Port, f.ModelId, f.VramGb);
         MessageBox.Show(this, $"Lo script avvia un server in sfondo con «{f.ProfileName}» sulla porta {f.Port}. Se un server " +
                               "Strata è già acceso, lo segnala e non ne avvia un altro.", "Strata", MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
@@ -240,16 +260,9 @@ internal sealed class MainForm : Form
 
     private void HintOnce()
     {
-        try
-        {
-            var state = File.Exists(statePath) ? JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(statePath)) ?? new() : new();
-            if (state.GetValueOrDefault("trayHint")) return;
-            tray.ShowBalloonTip(6000, "Strata è ancora acceso", "Spegnilo dall'icona nell'area di notifica (tasto destro → Spegni).", ToolTipIcon.Info);
-            state["trayHint"] = true;
-            Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-            File.WriteAllText(statePath, JsonSerializer.Serialize(state));
-        }
-        catch { /* only a hint */ }
+        if (AppState.Flag("trayHint")) return;
+        tray.ShowBalloonTip(6000, "Strata è ancora acceso", "Spegnilo dall'icona nell'area di notifica (tasto destro → Spegni).", ToolTipIcon.Info);
+        AppState.SetFlag("trayHint");
     }
 
     private async Task ShutDown(bool confirm)

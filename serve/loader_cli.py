@@ -41,13 +41,32 @@ def pid_file(port: int) -> Path:
     return LOGS / ("strata-orca.pid" if port == 7232 else f"strata-orca-{port}.pid")
 
 
-def profiles_doc(base_cfg: dict | None = None) -> dict:
+def computed_safe(base_cfg: dict | None) -> dict | None:
+    """"Valori sicuri" for this PC now and the model the server would serve without --model (the default server
+    model, else the base config's); None when neither is known."""
+    try:
+        from serve import hardware   # noqa: PLC0415
+        cur = L.native_model(base_cfg) if base_cfg else ""
+        want = M.default_model() or cur
+        if not want:
+            return None
+        rec = M.find(want, cur) if not L.same_path(want, cur) else None
+        prof = M.model_profile(rec) if rec else L.model_profile((base_cfg or {}).get("log"))
+        mtp = (rec or {}).get("mtp") or (L.form_from_config(base_cfg).get("mtp_path") if base_cfg else "") or ""
+        mmproj = ((rec or {}).get("projectors") or [""])[0] if rec else (L.form_from_config(base_cfg).get("mmproj") or "")
+        return L.safe_values(prof, snapshot_now(), hardware.cpu_cores(), mtp, rec["id"] if rec else cur, mmproj)[0]
+    except Exception:  # noqa: BLE001 - the documented example instead
+        return None
+
+
+def profiles_doc(base_cfg: dict | None = None, compute: bool = False) -> dict:
     saved = L.form_from_config(base_cfg) if base_cfg else {}
-    safe = L.safe_profile(saved)
+    safe = L.safe_profile(saved, computed_safe(base_cfg) if compute else None)
     items = [safe, *L.load_store("profiles")]
     return {"items": [{"id": x["id"], "name": x["name"], "builtin": bool(x.get("builtin")),
                        "port": (x.get("data") or {}).get("form", {}).get("port", 7232),
                        "model": (x.get("data") or {}).get("form", {}).get("model") or saved.get("model", ""),
+                       "vram_reserve_mib": (x.get("data") or {}).get("form", {}).get("vram_reserve_mib"),
                        "summary": summary(x.get("data") or {})} for x in items],
             "default": L.default_id(), "_full": items}
 
@@ -349,9 +368,10 @@ def main(argv=None) -> int:
                           "models": [{k: r.get(k) for k in keep} for r in lst["models"]]}, ensure_ascii=False))
         return 0
     if a.cmd == "profiles":
-        cfg = runconfig.load(a.base) if a.base else None
-        doc = profiles_doc(cfg)
+        cfg = runconfig.load(a.base) if a.base and Path(a.base).is_file() else None
+        doc = profiles_doc(cfg, compute=True)
         doc.pop("_full")
+        doc["default_model"] = M.default_model()
         print(json.dumps(doc, ensure_ascii=False))
         return 0
     if a.cmd == "resolve":
