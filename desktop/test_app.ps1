@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Prova StrataPannello.exe con il motore finto (--mock) su un'altra porta: avvio, finestra con la chat, chiusura (resta
+    Prova Strata GUI (StrataGUI.exe) con il motore finto (--mock) su un'altra porta: avvio, finestra con la chat, chiusura (resta
     nell'area di notifica, il server resta acceso), seconda istanza (riporta la finestra), --spegni (server spento).
     Non tocca il server Strata vero (la porta 7232).
 
@@ -13,7 +13,7 @@
 #>
 param([int]$Porta = 7298, [Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$Screenshot)
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $PSScriptRoot 'dist\StrataPannello\StrataPannello.exe'
+$exe = Join-Path $PSScriptRoot 'dist\StrataGUI\StrataGUI.exe'
 if ($Porta -eq 7232) { throw 'non sulla porta del server vero' }
 Add-Type -AssemblyName System.Drawing
 Add-Type @'

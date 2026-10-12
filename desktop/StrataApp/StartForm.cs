@@ -94,7 +94,7 @@ internal sealed class StartForm : Form
     {
         this.host = host; this.wanted = wanted; this.portOverride = portOverride; this.lastModel = lastModel;
         HeadlessOnly = headlessOnly;
-        Text = "Strata - avvio";
+        Text = "Strata GUI - avvio";
         FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = false; MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -105,7 +105,7 @@ internal sealed class StartForm : Form
         // the folder prompt: shown first while no readable folder is set
         var fl = folderBox;
         fl.Controls.Add(new Label { Text = "Prima di continuare: dove sono i tuoi modelli?", AutoSize = true, Font = new Font("Segoe UI", 12.5f, FontStyle.Bold) });
-        fl.Controls.Add(new Label { Text = "La cartella dei modelli GGUF (LM Studio, la cache di Hugging Face o una cartella qualsiasi). Strata legge solo le intestazioni dei file e dice quali modelli può eseguire.",
+        fl.Controls.Add(new Label { Text = "La cartella dei modelli GGUF (LM Studio, la cache di Hugging Face o una cartella qualsiasi). Strata GUI legge solo le intestazioni dei file e dice quali modelli può eseguire.",
                                     AutoSize = true, MaximumSize = new Size(780, 0), Padding = new Padding(0, 4, 0, 8) });
         var row = new TableLayoutPanel { Anchor = AnchorStyles.Left | AnchorStyles.Right, AutoSize = true, ColumnCount = 3 };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -270,7 +270,7 @@ internal sealed class StartForm : Form
         if (makeDefault.Checked && !string.Equals(state?.DefaultModel, m.Id, StringComparison.OrdinalIgnoreCase))
         {
             string? err = host.SetDefaultModel(m.Id);
-            if (err != null) MessageBox.Show(this, err, "Strata", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (err != null) MessageBox.Show(this, err, "Strata GUI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         return true;
     }

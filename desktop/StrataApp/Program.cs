@@ -1,4 +1,4 @@
-// StrataPannello.exe - Strata in its own window. One instance: a second start brings the first one's window back.
+// StrataGUI.exe - Strata GUI, the main interface of this fork of Strata, in its own window. One instance: a second start brings the first one's window back.
 namespace StrataApp;
 
 internal sealed class Options
@@ -9,7 +9,7 @@ internal sealed class Options
     public string? Model;             // --model "<shard 1 or name>": else the profile's / the default server model
     public double? VramGb;            // --vram-libera GB: else the profile's
     public bool Now;                  // --subito: load the model at once and open the chat (no Loader first)
-    public bool Quit;                 // --spegni: tell the running StrataPannello.exe to switch Strata off (Spegni), then exit
+    public bool Quit;                 // --spegni: tell the running StrataGUI.exe to switch Strata off (Spegni), then exit
     public string? Root;              // --root DIR: the Strata folder (else found upward from the exe)
     public string BaseConfig = "strata-orca-iq3_xxs.json";   // optional: without it the chosen model's settings write one
     public bool DialogOnly;
@@ -47,7 +47,7 @@ internal sealed class Options
         return o;
     }
 
-    public string InstanceName => DialogOnly ? "Local\\StrataApp.dialog" : Mock ? $"Local\\StrataApp.mock.{Port}" : "Local\\StrataApp";
+    public string InstanceName => DialogOnly ? "Local\\StrataGUI.dialog" : Mock ? $"Local\\StrataGUI.mock.{Port}" : "Local\\StrataGUI";
 }
 
 internal static class Program
@@ -70,8 +70,8 @@ internal static class Program
         string? root = ServerHost.FindRoot(opts.Root);
         if (root == null)
         {
-            MessageBox.Show("Non trovo la cartella di Strata (quella con Avvia-Strata.ps1). Avvia StrataPannello.exe dalla sua " +
-                            "cartella dist dentro Strata, oppure con --root \"cartella\".", "Strata",
+            MessageBox.Show("Non trovo la cartella di Strata (quella con Avvia-Strata.ps1). Avvia StrataGUI.exe dalla sua " +
+                            "cartella dist dentro Strata, oppure con --root \"cartella\".", "Strata GUI",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }

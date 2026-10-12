@@ -194,9 +194,9 @@ def choose_model(model: str | None, prof: dict, named: bool, base_model: str) ->
 
 
 NO_MODEL = M.msg("no model to serve: pass --model \"<shard 1 of the GGUF, or its name>\", or choose one in the Loader "
-                 "(web page or StrataPannello.exe) and press \"Use as the default server model\"",
+                 "(web page or Strata GUI) and press \"Use as the default server model\"",
                  "nessun modello da servire: passa --model \"<shard 1 del GGUF, o il suo nome>\", oppure scegline uno "
-                 "nel Loader (pagina web o StrataPannello.exe) e premi «Usa come modello predefinito per il server»")
+                 "nel Loader (pagina web o Strata GUI) e premi «Usa come modello predefinito per il server»")
 
 
 def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,

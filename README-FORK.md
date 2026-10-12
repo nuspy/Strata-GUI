@@ -1,9 +1,11 @@
-# Strata - this fork
+# Strata GUI - a fork of Strata
 
 This repository is a fork of **[Strata](https://github.com/Niko1221/Strata)** by Niko1221 and the Strata
 contributors, released under the [MIT License](LICENSE). The upstream README is kept unchanged in
 [README.md](README.md) (and its translations); everything the engine does comes from that project. This page
-describes what the fork adds and how to run it.
+describes what the fork - **Strata GUI** - adds and how to run it. The name is the fork's; the engine
+(`strata.exe`), the server's code, the scripts' file names and the per-user folder `%APPDATA%\StrataPannello`
+keep theirs.
 
 Licences:
 
@@ -63,7 +65,7 @@ experts per token, a per-layer n-gram table), on a PC whose graphics card is far
 - **Scripts** `Avvia-Strata.ps1` / `Ferma-Strata.ps1` with the same options as Basalt's (`-gui` / `-browser` /
   `-server`, `--config`, `--model`, `--port`, `--vram-libera`), attach-to-running, processes managed by PID file,
   port owner and full executable path only.
-- **StrataPannello.exe**, the main interface on Windows: the web app in its own window (WebView2), opened on the
+- **Strata GUI (StrataGUI.exe)**, the main interface on Windows: the web app in its own window (WebView2), opened on the
   Loader, with a tray icon.
 - Italian and English in the new parts of the web app.
 
@@ -71,11 +73,11 @@ experts per token, a per-layer n-gram table), on a PC whose graphics card is far
 
 - An NVIDIA (CUDA) or AMD (HIP) graphics card with 12 GB or more, 64 GB of RAM or more for the full models (see
   [docs/MODELS.md](docs/MODELS.md)), an SSD.
-- Windows 10 or 11, or Linux. The web app and the server run on both; the PowerShell scripts and StrataPannello.exe
+- Windows 10 or 11, or Linux. The web app and the server run on both; the PowerShell scripts and StrataGUI.exe
   are for Windows (run the scripts with PowerShell 7, `pwsh`).
 - Python 3.10+ in `.venv` (created by setup), with `requirements.txt` and llama.cpp's `gguf-py` (setup fetches it;
   `STRATA_GGUF_PY` can point to it).
-- For StrataPannello.exe: the .NET 8 Desktop Runtime and the Microsoft Edge WebView2 Runtime (included in Windows 11;
+- For StrataGUI.exe: the .NET 8 Desktop Runtime and the Microsoft Edge WebView2 Runtime (included in Windows 11;
   without it the app offers to open Strata in the browser). Building it needs the .NET 8 SDK.
 
 ## Build
@@ -83,7 +85,7 @@ experts per token, a per-layer n-gram table), on a PC whose graphics card is far
 - The engine, the virtual environment and a first model: `SETUP.bat` (Windows) or `./setup.sh` (Linux), as in the
   upstream README; `--help` lists the choices. On Windows, building from source needs the Visual Studio Build Tools (MSVC)
   and the CUDA toolkit (or the HIP SDK); the build scripts clear `_CL_`/`CL` themselves.
-- The app: `pwsh -File desktop\build.ps1` writes `desktop\dist\StrataPannello\StrataPannello.exe`.
+- The app: `pwsh -File desktop\build.ps1` writes `desktop\dist\StrataGUI\StrataGUI.exe`.
 
 ## Models: the folder, the status, the choice
 
@@ -107,7 +109,7 @@ size and modification time. Split models (`-00001-of-0000N`) count as one. Each 
   without GPU kernels (for example Q2_K or Q3_K experts), missing shards, a truncated file. Image projectors
   (`mmproj`) and MTP draft GGUFs are listed as such and attached to the model in the same folder.
 
-**Which model the server serves** (`Avvia-Strata.ps1`, StrataPannello.exe):
+**Which model the server serves** (`Avvia-Strata.ps1`, StrataGUI.exe):
 
 1. `--model "<path or name>"` - a GGUF (any shard of a split model) or a model's name from the folder;
 2. else the model of the load profile named with `--config`;
@@ -214,7 +216,7 @@ and `--name=value` too:
 
 | Option | What it does |
 |---|---|
-| *(none)* = `-gui` | Opens **StrataPannello.exe** with `--config` / `--model` / `--port` / `--vram-libera`. The app starts the web server without the model and shows the Loader. The browser does not open; the address is printed and stays available. Without the built app: says how to build it and falls back to `-browser`. |
+| *(none)* = `-gui` | Opens **StrataGUI.exe** with `--config` / `--model` / `--port` / `--vram-libera`. The app starts the web server without the model and shows the Loader. The browser does not open; the address is printed and stays available. Without the built app: says how to build it and falls back to `-browser`. |
 | `-browser` | The server tied to this window (closing it or Ctrl+C stops server and engine), the model loaded at once, the chat in the browser; no app. |
 | `-server` | The server only, detached from the window, no app and no browser; returns once the model is loaded (also when its output is read by an agent). Stop it with `Ferma-Strata.ps1`. |
 | `--config "<profile>"` | A load profile by name (else the default one). An unknown name lists the profiles and exits with 1. |
@@ -253,7 +255,7 @@ Agents and scripts: `GET http://127.0.0.1:<port>/health` answers `{"service": "s
 
 ### The app is the main interface
 
-**StrataPannello.exe** (`desktop\dist\StrataPannello\`, built by `pwsh -File desktop\build.ps1`) starts the web server
+**Strata GUI** (`StrataGUI.exe` in `desktop\dist\StrataGUI\`, built by `pwsh -File desktop\build.ps1`) starts the web server
 **without the model** (`Avvia-Strata.ps1 -perApp`, inside a kill-on-close Job Object) and opens the web app on its
 **Loader**: the models folder (with a native *Sfoglia…* folder picker), the model, the profiles, every setting, the
 VRAM to leave free, the predictions, *Valori sicuri* / *Machine Default*, the wizard and *Carica*. The app and the
@@ -277,7 +279,7 @@ Per user, in `%APPDATA%\StrataPannello` on Windows (`~/.local/share/strata` on L
 - `settings.json` - the models folder, the default server model, the RAM / commit share to keep free, what the wizard
   found;
 - `calibration.json`, `models.json`, `models-cache.json` - calibrations, prepared models, the scan cache;
-- `app-state.json` - the app's state (the model used last time, the hints shown). Earlier versions kept it in
+- `app-state.json` - Strata GUI's state (the model used last time, the hints shown). Earlier versions kept it in
   `%LOCALAPPDATA%\Strata`; it is copied over once.
 
 The app's WebView2 cache stays in `%LOCALAPPDATA%\Strata\WebView2`. The Chat's current values are kept by each page

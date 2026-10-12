@@ -116,7 +116,7 @@ Prepared on Windows 11 (i9-14900K, RTX 5090, 128 GB) with an engine built in `bu
   page has no loading indicator: a question waits until the model is in; the window shows the progress) and loads
   the model through `POST /load` - this is `-browser`: the server is tied to the script's window by a job object
   (closing the window or Ctrl+C ends server and engine). Without options the script now opens the app
-  (StrataPannello.exe, `-gui`); `-server` starts the server detached (the old `-Sfondo`); `-prova` only checks;
+  (StrataGUI.exe, `-gui`); `-server` starts the server detached (the old `-Sfondo`); `-prova` only checks;
   `-VerificaJob` checks the window tie with a dummy process (see [WINDOWS_APP.md](WINDOWS_APP.md)). `Ferma-Strata.ps1` unloads the model (`POST /unload`), ends the server and confirms that no
   engine is left.
 - Run them with `powershell -ExecutionPolicy Bypass -File .\Avvia-Strata.ps1` or the Explorer menu "Run with

@@ -6,7 +6,7 @@
 
 const LD = {view: null, form: null, pred: null, profiles: [], defaultId: null, timer: null, seq: 0, job: null,
             built: false, poll: null, selected: null, pendingForm: null};
-// inside StrataPannello.exe (WebView2): the native folder picker, and the app restarts the server for another model
+// inside StrataGUI.exe (WebView2): the native folder picker, and the app restarts the server for another model
 const IN_APP = !!(window.chrome && window.chrome.webview);
 const MACHINE_ID = "machine-default";             // serve/loader.py MACHINE_ID: the wizard's profile and preset
 

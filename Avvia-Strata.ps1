@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    Avvia Strata: di norma apre l'app (StrataPannello.exe); con -browser apre la chat nel browser; con -server
+    Avvia Strata GUI: di norma apre l'app (StrataGUI.exe); con -browser apre la chat nel browser; con -server
     avvia solo il server (agenti).
 
 .DESCRIPTION
     Tre modi, con gli stessi nomi di Avvia-Basalt.ps1 (ogni opzione vale con uno o due trattini, maiuscole o
     minuscole come capita: -gui, --gui, -GUI):
 
-      -gui      (predefinito, anche senza opzioni) apre l'app StrataPannello.exe, l'interfaccia principale, passandole
+      -gui      (predefinito, anche senza opzioni) apre l'app Strata GUI (StrataGUI.exe), l'interfaccia principale, passandole
                 --config / --model / --port / --vram-libera. L'app avvia il server web senza modello e mostra il
                 Loader: si sceglie e si carica da li'. Il browser NON si apre, ma l'indirizzo resta disponibile e
                 viene scritto qui. Se l'app non e' compilata lo dice (pwsh -File desktop\build.ps1) e ripiega su
@@ -117,8 +117,11 @@ $VenvPython  = Join-Path $Root '.venv\Scripts\python.exe'
 $LogDir      = Join-Path $Root 'logs'
 $PidFile     = Join-Path $LogDir 'strata-orca.pid'
 $GgufPy      = Join-Path $Root 'build-sm120\_deps\strata_llamacpp-src\gguf-py'
-# l'app di Windows (desktop\build.ps1); STRATA_APP_EXE la sostituisce (prove)
-$AppExe      = if ($env:STRATA_APP_EXE) { $env:STRATA_APP_EXE } else { Join-Path $Root 'desktop\dist\StrataPannello\StrataPannello.exe' }
+# l'app di Windows, Strata GUI (desktop\build.ps1); STRATA_APP_EXE la sostituisce (prove). Il nome vecchio
+# (StrataPannello.exe) vale ancora solo se la nuova non c'e' ma la vecchia si'.
+$AppExe      = if ($env:STRATA_APP_EXE) { $env:STRATA_APP_EXE } else { Join-Path $Root 'desktop\dist\StrataGUI\StrataGUI.exe' }
+$AppExeVecchia = Join-Path $Root 'desktop\dist\StrataPannello\StrataPannello.exe'
+if (-not $env:STRATA_APP_EXE -and -not (Test-Path -LiteralPath $AppExe) -and (Test-Path -LiteralPath $AppExeVecchia)) { $AppExe = $AppExeVecchia }
 
 # Ogni opzione anche con due trattini e nelle forme --nome=valore (PowerShell lega da solo "-config nome"; "--config"
 # arriva qui come testo). Maiuscole e minuscole non contano.
@@ -373,9 +376,9 @@ function Leggi-Config([string]$percorso) {
 }
 
 Scrivi ''
-Scrivi '=== Strata ===' 'Cyan'
+Scrivi '=== Strata GUI ===' 'Cyan'
 if ($Prova) { Scrivi '    (prova: solo controlli, non si avvia niente)' 'Cyan' }
-$descrizioni = @{ 'gui' = "-gui: l'app StrataPannello.exe (il browser non si apre)";
+$descrizioni = @{ 'gui' = "-gui: l'app Strata GUI (il browser non si apre)";
                   'browser' = "-browser: server legato a questa finestra, chat nel browser$(if (-not $ApriBrowser) { ' (senza aprirlo)' })";
                   'server' = '-server: solo il server, staccato dalla finestra (agenti)';
                   'perapp' = "per l'app: server web legato all'app, il modello si carica dal Loader" }
@@ -441,7 +444,7 @@ if ($servers.Count -gt 0) {
         $chiesti = if ($trovato.json -and $trovato.json.model) { @($trovato.json.served_names) } else { @($Model) }
         if (-not ($servers | Where-Object { $chiesti -icontains [string]$_.model })) {
             $testo = ("hai chiesto il modello '{0}', ma il server attivo usa '{1}': non ne carico un altro. Per cambiarlo: " +
-                      "Ferma-Strata.ps1 --port {2} e poi di nuovo questo comando (o 'Cambia modello' in StrataPannello.exe).") -f `
+                      "Ferma-Strata.ps1 --port {2} e poi di nuovo questo comando (o 'Cambia modello' in Strata GUI).") -f `
                      $Model, $servers[0].model, $servers[0].port
             Avviso $testo
         }
@@ -609,7 +612,7 @@ if ($EngineLog) { Scrivi "  log motore: $EngineLog" }
 
 if (-not ($memOk -and $vramOk)) {
     Scrivi ''
-    Errore 'Strata NON viene avviato: i controlli sopra non sono superati.'
+    Errore 'Il server NON viene avviato: i controlli sopra non sono superati.'
     Esci 1
 }
 if ($Prova) {

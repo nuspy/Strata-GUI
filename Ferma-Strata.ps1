@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Ferma Strata (OrcaRouter IQ3_XXS, porta 7232) avviato da Avvia-Strata.ps1, in finestra o in sfondo.
+    Ferma il server di Strata GUI (porta 7232 se non si sceglie altro) avviato da Avvia-Strata.ps1 o dall'app.
 
 .DESCRIPTION
     1. trova il server: dal file logs\strata-orca.pid (PID + ora di avvio) o da chi ascolta sulla porta;
@@ -91,7 +91,7 @@ function E-Server-Strata([int]$id) {
 }
 
 Scrivi ''
-Scrivi "=== Ferma Strata$(if ($Port) { " (porta $Port)" }) ===" 'Cyan'
+Scrivi "=== Strata GUI: ferma il server$(if ($Port) { " (porta $Port)" }) ===" 'Cyan'
 $Porta = 7232
 try {
     $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json

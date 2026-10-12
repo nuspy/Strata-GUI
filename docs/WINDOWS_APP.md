@@ -1,10 +1,13 @@
-# Strata on Windows: the app, the launcher, load profiles and agents
+# Strata GUI on Windows: the app, the launcher, load profiles and agents
 
-## StrataPannello.exe (the main interface)
+## Strata GUI, StrataGUI.exe (the main interface)
 
-`desktop\build.ps1` builds `desktop\dist\StrataPannello\StrataPannello.exe`: .NET 8 WinForms plus WebView2. It needs
+`desktop\build.ps1` builds `desktop\dist\StrataGUI\StrataGUI.exe`: .NET 8 WinForms plus WebView2. It needs
 the .NET 8 Desktop Runtime and the Edge WebView2 Runtime, which Windows 11 includes. The app is deliberately not named
-`Strata.exe`, so it can never be confused with the engine, which is `strata.exe`.
+`Strata.exe`, so it can never be confused with the engine, which is `strata.exe`. Its icon (`strata.ico`, drawn
+by `desktop\StrataApp\make_icon.py`) is a white "S" on green with a "GUI" badge from 32 px up; the web page's
+favicon is the same "S". An older build named `StrataPannello.exe` is still opened by `Avvia-Strata.ps1` when the
+new one is not built.
 
 - **Start.** The app starts the web server **without the model**: `Avvia-Strata.ps1 -perApp` (with `--config`,
   `--model`, `--port`, `--vram-libera` when given to the app) inside a kill-on-close Job Object. In a few seconds it
@@ -21,7 +24,7 @@ the .NET 8 Desktop Runtime and the Edge WebView2 Runtime, which Windows 11 inclu
   a balloon says so. The icon's menu has *Apri* (also on double-click), *Ricarica con altri parametri…* (opens the
   Loader), *Avvia solo server (per agenti)…* (runs `Avvia-Strata.ps1 -server`) and *Spegni*. *Spegni* unloads the
   model, ends the server and the engine through the job, and reports the RAM available before and after.
-- **One instance.** Starting the app a second time brings the first window back. `StrataPannello.exe --spegni` tells
+- **One instance.** Starting the app a second time brings the first window back. `StrataGUI.exe --spegni` tells
   the running app to switch Strata off.
 - **A server is already running** (on any port): the app offers *Collegati al server in esecuzione* or *Cambia
   modello* (only that server is stopped, then the app starts its own and the Loader picks the model).
@@ -31,7 +34,7 @@ the .NET 8 Desktop Runtime and the Edge WebView2 Runtime, which Windows 11 inclu
   in `%LOCALAPPDATA%\Strata\WebView2`.
 - **Tests.** `desktop\test_app.ps1 -Porta 7291 -Config <a copy of a run config>` runs the app with the mock engine
   (`--mock --porta N`) and covers start, close-to-tray, the second instance and `--spegni`. It never touches port 7232.
-  `StrataPannello.exe --solo-migrazione --dati <folder>` only copies the old app state, for a test.
+  `StrataGUI.exe --solo-migrazione --dati <folder>` only copies the old app state, for a test.
 
 ## Load profiles and Machine Default
 
@@ -48,7 +51,7 @@ The same option names as `Avvia-Basalt.ps1`, with one or two dashes, in any case
 
 | Option | What it does |
 |---|---|
-| *(none)* = `-gui` | Opens StrataPannello.exe (passing `--config` / `--model` / `--port` / `--vram-libera`); prints the address; no browser. Without the built app: how to build it, then `-browser`. |
+| *(none)* = `-gui` | Opens StrataGUI.exe (passing `--config` / `--model` / `--port` / `--vram-libera`); prints the address; no browser. Without the built app: how to build it, then `-browser`. |
 | `-browser` | Server tied to this window, model loaded at once, chat in the browser. |
 | `-server` | Server only, detached; returns once the model is loaded; stop it with `Ferma-Strata.ps1`. |
 | `--config "<profile>"`, `--model "<path or name>"`, `--port N`, `--vram-libera GB` | The profile, the model, the port, the VRAM to leave free. |

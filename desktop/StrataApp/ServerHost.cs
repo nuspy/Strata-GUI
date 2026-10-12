@@ -1,4 +1,4 @@
-// The server's side of StrataPannello.exe: the Strata folder, the profiles and running servers (python -m serve.loader_cli),
+// The server's side of StrataGUI.exe: the Strata folder, the profiles and running servers (python -m serve.loader_cli),
 // the start (Avvia-Strata.ps1 -perApp bound to a kill-on-close Job Object: the web server without the model, or the mock
 // engine for tests), the load, and the stop.
 using System.ComponentModel;
