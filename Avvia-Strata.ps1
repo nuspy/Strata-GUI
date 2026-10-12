@@ -508,6 +508,7 @@ if ($Port) { $parametri += @('--port', [string]$Port) }
 if ($Model) { $parametri += @('--model', $Model) }
 if ($VramLibera -gt 0) { $parametri += @('--vram-reserve-mib', [string][int]([math]::Round($VramLibera * 1024))) }
 if ($Prova) { $parametri += '--check-only' }
+if ($Modo -eq 'perapp') { $parametri += '--write-tight' }   # il Loader dell'app sistema un piano che ora non entra
 Push-Location $Root
 try { $ris = Loader-Cli $parametri } finally { Pop-Location }
 $j = $ris.json

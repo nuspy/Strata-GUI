@@ -8,7 +8,8 @@ app (desktop/StrataApp).  Every command prints one JSON object on stdout (Italia
       the run config of a profile (the default one without --profile; --port overrides the profile's port, --model
       its model): checked like the Loader page (the form, the model ready, then VRAM / RAM / commit with the per-user
       share of the RAM and of the commit limit kept free, 15% unless the wizard changed it) and written next to the base config as <base>.run-<port>.json; "files"
-      lists what it needs on the disk.  Exit 0 fine, 1 unknown profile (the names are listed), 2 does not fit (why),
+      lists what it needs on the disk (--write-tight: written also when it does not fit, for the app's Loader to fix).
+      Exit 0 fine, 1 unknown profile (the names are listed), 2 does not fit (why),
       3 invalid values, no model, an incompatible model or the base config, 4 a model to prepare (how is said)
   models [--base CFG] [--rescan]
       the models folder and its models with their status for Strata (ready / prepare / incompatible and why)
@@ -199,7 +200,7 @@ NO_MODEL = M.msg("no model to serve: pass --model \"<shard 1 of the GGUF, or its
 
 
 def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
-            model: str | None = None, vram_reserve_mib: int | None = None) -> tuple[int, dict]:
+            model: str | None = None, vram_reserve_mib: int | None = None, write_tight: bool = False) -> tuple[int, dict]:
     try:
         cfg = base_config(base)
     except (OSError, ValueError) as e:
@@ -274,10 +275,10 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
            "summary_it": (f"VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} esperti), "
                           f"RAM ~{(p['ram']['needed_mib'] or 0) / 1024:.1f} GiB, commit ~"
                           f"{(p['commit']['needed_mib'] or 0) / 1024:.1f} GiB")}
-    if not p["fits"]:
+    if not p["fits"] and not write_tight:
         return 2, out
     if check_only:
-        return 0, out
+        return (0 if p["fits"] else 2), out
     if v["port"] != 7232 and new.get("log"):           # two servers must not write one engine log
         lp = Path(new["log"])
         new["log"] = str(lp.with_name(f"{lp.stem}-{v['port']}{lp.suffix}"))
@@ -285,7 +286,7 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
     target = base.with_name(f"{base.stem if base.is_file() else 'strata'}.run-{v['port']}.json")
     target.write_text(json.dumps(new, indent=1), encoding="utf-8")
     out["config"] = str(target)
-    return 0, out
+    return (0 if p["fits"] else 2), out
 
 
 def wizard(base: Path, model: str | None, display: str, share, vram_gb: float | None, port: int | None,
@@ -396,6 +397,8 @@ def main(argv=None) -> int:
     r.add_argument("--check-only", action="store_true")
     r.add_argument("--model")
     r.add_argument("--vram-reserve-mib", type=int)
+    r.add_argument("--write-tight", action="store_true")   # the app's server (-perApp): the run config also when the
+    #                                                      plan does not fit now (exit 2): its Loader fixes it
     rn = sub.add_parser("running")
     rn.add_argument("--ports", default="")
     ms = sub.add_parser("models")
@@ -476,7 +479,7 @@ def main(argv=None) -> int:
         if a.port is not None and not 1 <= a.port <= 65535:
             print(json.dumps({"ok": False, "error": "port: 1-65535", "error_it": "porta: da 1 a 65535"}))
             return 3
-        code, out = resolve(Path(a.base), a.profile, a.port, a.check_only, a.model, a.vram_reserve_mib)
+        code, out = resolve(Path(a.base), a.profile, a.port, a.check_only, a.model, a.vram_reserve_mib, a.write_tight)
         print(json.dumps(out, ensure_ascii=False))
         return code
     ports = {7232}

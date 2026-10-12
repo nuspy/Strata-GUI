@@ -353,8 +353,13 @@ class Cli(unittest.TestCase):
     def test_does_not_fit(self):
         with mock.patch.object(self.cli, "snapshot_now", lambda gpu=0: snap_today(loaded=False, vram_free_mib=3000)):
             code, out = self.cli.resolve(self.base, None, None, False)
+            self.assertEqual(code, 2)
+            self.assertTrue(any("VRAM" in x for x in out["problems_it"]))
+            self.assertNotIn("config", out)
+            # the app's server (-perApp): the run config is written anyway, its Loader shows the problem and fixes it
+            code, out = self.cli.resolve(self.base, None, None, False, write_tight=True)
         self.assertEqual(code, 2)
-        self.assertTrue(any("VRAM" in x for x in out["problems_it"]))
+        self.assertTrue(Path(out["config"]).is_file())
 
 
 class Http(unittest.TestCase):
