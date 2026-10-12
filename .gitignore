@@ -61,3 +61,6 @@ build-vision-cuda12.bat
 
 /.ccache/
 /.rocm-win/
+
+# the Loader view's calibration (serve/loader.py): measured on this PC
+/data/loader/

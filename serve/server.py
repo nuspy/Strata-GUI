@@ -4958,6 +4958,21 @@ def make_handler(svc: Service):
                 if self._authorized():
                     self._config_get()
                 return
+            if path in ("/loader", "/loader/status", "/loader/profiles"):   # the Loader view (serve/loader_api.py):
+                if self._authorized() and self._loopback():                   # this PC only
+                    from serve import loader_api
+                    if path == "/loader":
+                        self._json(*loader_api.view(svc))
+                    elif path == "/loader/profiles":
+                        self._json(*loader_api.profiles(svc))
+                    else:
+                        self._json(200, loader_api.status(svc))
+                return
+            if path == "/presets":                           # the Chat's inference presets, shared by every page
+                if self._authorized():
+                    from serve import loader_api
+                    self._json(*loader_api.presets())
+                return
             if path == "/mcp":
                 # the MCP servers, their state and tools (the web app's switch and Monitor card)
                 if self._authorized():
@@ -5047,6 +5062,9 @@ def make_handler(svc: Service):
                 return
             if path == "/config":
                 self._config_post()
+                return
+            if path in ("/loader/predict", "/loader/apply", "/loader/calibrate", "/loader/profiles", "/presets"):
+                self._loader_post(path)
                 return
             if path in ("/unload", "/load") and not self._control_body():
                 return
@@ -5294,6 +5312,62 @@ def make_handler(svc: Service):
                 print(f"[strata] the Settings view changed {', '.join(changed)} in {Path(svc.config_path).name} "
                       f"(the earlier file: {bak.name}); used from the next start", flush=True)
             self._json(200, {**runconfig.view(new, svc.config_path), "changed": changed})
+
+        def _loopback(self) -> bool:
+            """The Loader view changes what the engine allocates on this PC: only a client on this PC (loopback),
+            whatever the server listens on."""
+            import ipaddress
+            ip = str(self.client_address[0]).split("%")[0]
+            try:
+                a = ipaddress.ip_address(ip)
+                ok = a.is_loopback or (getattr(a, "ipv4_mapped", None) is not None and a.ipv4_mapped.is_loopback)
+            except ValueError:
+                ok = False
+            if not ok:
+                self._json(403, {"error": {"type": "forbidden", "message": "the Loader view is available only on "
+                                           "this PC (127.0.0.1)", "message_it": "il Loader si usa solo da questo PC "
+                                           "(127.0.0.1)"}})
+            return ok
+
+        def _loader_post(self, path):
+            """POST /loader/predict | apply | calibrate: JSON from Strata's own page on this PC (the key is checked
+            before)."""
+            body = self._body()
+            if path != "/presets" and not self._loopback():
+                return
+            if not self._own_page("the model's engine settings can be changed" if path != "/presets"
+                                  else "presets can be changed"):
+                return
+            from serve import loader_api, loader
+            try:
+                req = json.loads(body or b"{}")
+                if not isinstance(req, dict):
+                    raise ValueError("send a JSON object")
+            except ValueError as e:
+                self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
+                return
+            if path == "/presets":
+                self._json(*loader_api.presets(req))
+                return
+            if path == "/loader/profiles":
+                self._json(*loader_api.profiles(svc, req))
+                return
+            if path == "/loader/calibrate":
+                self._json(*loader_api.start_calibration(svc))
+                return
+            if path == "/loader/apply":
+                self._json(*loader_api.apply(svc, req))
+                return
+            if not svc.config_path:
+                self._json(404, {"error": {"message": "this server was started without a run config"}})
+                return
+            try:
+                self._json(200, loader_api.predict(svc, runconfig.load(svc.config_path), req.get("form")))
+            except loader.LoaderError as e:
+                self._json(400, e.body())
+            except (OSError, ValueError) as e:
+                self._json(500, {"error": {"type": "server_error", "message": f"the run config cannot be read: {e}"}})
+
         def _foreign_origin(self) -> bool:
             """A web page of another origin sent this.  The Origin must be this server's own address (host and port),
             or an origin the config trusts (trusted_origins: the web app behind a reverse proxy or tunnel); no Origin
@@ -5946,6 +6020,7 @@ def serve(svc: Service, host="127.0.0.1", port=8095) -> ThreadingHTTPServer:
     svc.start_telemetry()
     httpd = Server((host, port), make_handler(svc))
     httpd.svc = svc
+    svc.http_port = httpd.server_address[1]          # the Loader's calibration asks the server itself
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
 

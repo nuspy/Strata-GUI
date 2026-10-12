@@ -1,0 +1,963 @@
+"""serve/loader.py - the web page's Loader view: the engine settings of the run config (strata-<model>.json), what a
+setting costs in VRAM, RAM and Windows commit before it is loaded, how fast it should run, and the load itself.
+
+Everything here is a plain function of its inputs (the run config, the model's figures from the engine's own start
+log, a snapshot of the PC's memory, the calibration file), so the tests run them without an engine; server.py wires
+them to GET /loader, POST /loader/predict, /loader/apply and /loader/calibrate.
+
+Where the numbers come from
+---------------------------
+* KV cache: the engine's cell sizes (src/core/layer.cpp kv_pool_bytes, generate.cpp's --kv help: K+V of 2 KV heads x
+  256 dims per QSA layer and token - fp16 2,048 B, int8 1,056 B, k8v4 816 B, q4_0 576 B) over 12 QSA layers + the
+  draft layer (setup.py kv_streaming_ram_gb), plus the rope tables (~0.26 KB per token, docs/DETAILS.md).  With
+  --kv-resident N only N cells per layer (at least 20,480, layer.cpp qsa_kv_resident_min) are in VRAM and the whole
+  K/V is in pinned RAM.
+* Dense weights, the MTP draft layer and head, the verify buffers, the expert slot size, the expert arena, the PLE
+  table's rows, the CPU pool's time per missed expert: the lines the engine writes when it starts (parse_start_log),
+  else the figures of this PC's run of 2026-10-12 (DEFAULT_PROFILE).
+* The expert cache is what is left: --expert-cache auto takes the free VRAM minus the reserve (generate.cpp), so the
+  prediction is "VRAM free once the engine is gone - everything else - the reserve".  When the engine is loaded the
+  VRAM it holds now is added back (its cache from INFO plus the same model of its fixed part), so a mistake in the
+  fixed part cancels out between two configurations.
+* --ple-ram auto: the engine's own rule (src/ngram/ple_ram.cpp ple_ram_room): the largest of the whole table, 16, 8,
+  4, 2, 0.5 GiB that leaves 15% of the physical RAM free, in the available RAM and in the commit headroom.
+* Windows charges VRAM to the commit, so the commit a plan needs is its RAM plus the VRAM the engine allocates.
+
+The owner's rules (checked here and again by the server before it writes or loads anything): at least 15% of the
+physical RAM and 15% of the commit limit stay free, and the page file is never expected to grow.
+"""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import math
+import os
+import re
+import time
+from pathlib import Path
+
+from serve import runconfig
+
+MIB = 1 << 20
+GIB = 1 << 30
+ROOT = Path(__file__).resolve().parents[1]
+
+KV_FORMATS = ("fp16", "int8", "k8v4", "q4_0")
+KV_CELL_BYTES = {"fp16": 2048, "int8": 1056, "k8v4": 816, "q4_0": 576}   # per QSA layer and token (see above)
+KV_LAYERS = 13                       # 12 QSA layers + the draft layer (setup.py kv_streaming_ram_gb)
+KV_RESIDENT_MIN = 20480              # layer.cpp qsa_kv_resident_min
+ROPE_BYTES_PER_TOKEN = 266           # docs/DETAILS.md: "~0.26 KB per token"
+MODEL_MAX_CONTEXT = 262144           # the trained context of the Qwen3.8-Flash-Next family (rope scaling beyond it is
+CONTEXT_MIN = 4096                   # experimental and not offered here)
+PLE_ROW_BYTES = 90                   # generate.cpp: --ple-row-cache "90 B each"; the whole table = rows x 90 B
+PLE_LADDER = (16 * GIB, 8 * GIB, 4 * GIB, 2 * GIB, GIB // 2)   # ple_ram.cpp kPleRamLadder
+LOOKUPS_PER_TOKEN = 480              # 48 MoE layers x top-10 routing (the profile's 24,576 pairs = 48 x 512 experts)
+RESERVE_FRAC = 0.15                  # the owner's rule: 15% of the RAM and of the commit limit stay free
+VISION_GPU_MIB = 1200                # setup.py: the GPU image encoder takes ~1.2 GB
+MIN_EXPERT_CACHE_MIB = 1024          # below this the expert cache is a warning: most experts come from RAM
+PARALLEL_MAX = 8
+SPEC_MAX = 8
+PREFILL_AUTO = ("auto", "auto:16384", "auto:32768")
+PREFILL_FIXED_MIN, PREFILL_FIXED_MAX = 128, 32768
+
+# The figures of this PC's start on 2026-10-12 (OrcaRouter IQ3_XXS, engine 0.1.43, strata-orca-iq3_xxs.log), used
+# for whatever the engine's log does not say.
+DEFAULT_PROFILE = {
+    "arena_mib": 51000.0,             # INFO arena_mib (49.8 GiB pinned)
+    "dense_mib": 1416 + 1234.77 + 416.8,   # pack weights + native projection matrices + the native Q5_K head
+    "mtp_mib": 978.0,                 # "strata mtp: draft layer loaded, 978 MiB of VRAM"
+    "draft_head_mib": 184.0,          # "(+184 MiB for the draft head)"
+    "verify_mib": 68.4,               # "strata verify: ... 68.4 MiB of device buffers"
+    "runtime_mib": 1200.0,            # CUDA context, captured graphs, workspaces: the ~717 MiB the engine found it
+                                      # was missing once the slots were written, plus ~500 MiB of context (estimate)
+    "slot_mib": 16.89 * 1024 / 8334,  # "expert cache 8334 slots, 16.89 GiB of VRAM"
+    "expert_pairs": 24576,            # "profile ...: 24576 ranked pairs"
+    "ple_rows": 320001536,            # "PLE on, table 320001536 rows"
+    "miss_us": 80.0,                  # "the CPU pool takes 80 us per missed expert"
+    "host_mib": 3.9 * 1024,           # measured: private bytes 77.7 GiB - arena 49.8 - VRAM ~24.0 (2026-10-12)
+}
+
+# Today's measurements (2026-10-12, the same PC), the speed model's seed until a calibration exists.
+SEED_CALIBRATION = {
+    "date": "2026-10-12", "source": "seed",
+    "form": {"kv": "q4_0", "max_context": 262144, "prefill": "512", "mtp": True, "spec": 4, "spec_min_p": 0.5,
+             "expert_cache": "auto", "vram_reserve_mib": 6144, "ple_ram": "auto", "pool_workers": 15, "parallel": 1,
+             "kv_resident": 0},
+    "decode_plain": 188.0,            # 1,500 tokens, reasoning off
+    "decode_reasoning": 128.0,        # a long reasoning answer (all tokens)
+    "decode_reasoning_visible": None,
+    "prefill": 892.0, "prefill_tokens": 10000,   # --prefill 512 on 10K tokens
+    "hit_rate": 0.984, "accept_rate": 0.61,
+    "expert_slots": 8334, "expert_cache_mib": 17294,
+}
+
+# The "Ripristina valori sicuri" set: what was found safe on this PC on 2026-10-12, each with why.
+SAFE_DEFAULTS = {
+    "kv": "q4_0", "max_context": 262144, "kv_resident": 0, "prefill": "auto", "mtp": True, "spec": 4,
+    "spec_min_p": 0.5, "expert_cache": "auto", "vram_reserve_mib": 6144, "ple_ram": "auto", "pool_workers": 15,
+    "parallel": 1, "vision": False,
+}
+SAFE_WHY = {
+    "max_context": ("The model's whole trained context: 262,144 tokens.",
+                    "Tutto il contesto per cui il modello è addestrato: 262.144 token."),
+    "kv": ("4-bit KV: about 1.9 GB of VRAM at 262K instead of 3.5 GB with 8-bit, so more experts stay on the GPU.",
+           "KV a 4 bit: circa 1,9 GB di VRAM a 262K invece dei 3,5 GB a 8 bit, così più esperti restano sulla GPU."),
+    "kv_resident": ("The whole KV in VRAM (no streaming to RAM): it fits at 4 bits and keeps the RAM for the experts.",
+                    "Tutto il KV in VRAM (niente streaming in RAM): a 4 bit ci sta e lascia la RAM agli esperti."),
+    "prefill": ("auto: the largest prompt chunk (up to 8,192 tokens) whose buffers the expert cache can lend.",
+                "auto: il blocco di prompt più grande (fino a 8.192 token) i cui buffer la cache degli esperti può prestare."),
+    "mtp": ("Orca's own MTP draft layer (mtp/rt-orca): it proposes tokens the model checks in one pass.",
+            "Il livello di bozza MTP di Orca (mtp/rt-orca): propone token che il modello verifica in un solo passaggio."),
+    "spec": ("A verify window of 4 tokens: 61% of the drafts accepted here, 188 tok/s.",
+             "Finestra di verifica di 4 token: qui accettato il 61% delle bozze, 188 tok/s."),
+    "spec_min_p": ("The draft layer extends a window only when it is at least 50% sure.",
+                   "La bozza allunga la finestra solo se è sicura almeno al 50%."),
+    "expert_cache": ("auto: every MiB of VRAM the rest leaves (minus the reserve) holds experts: 98.4% hits here.",
+                     "auto: ogni MiB di VRAM lasciato libero dal resto (meno la riserva) tiene esperti: qui 98,4% di centri."),
+    "vram_reserve_mib": ("6 GiB of VRAM left free for the desktop, the browser and the captured graphs.",
+                         "6 GiB di VRAM lasciati liberi per desktop, browser e grafi catturati."),
+    "ple_ram": ("auto: the n-gram table in RAM only as far as 15% of the RAM and of the commit stay free.",
+                "auto: la tabella n-gram in RAM solo finché resta libero il 15% della RAM e del commit."),
+    "pool_workers": ("15 CPU pool workers on the P-cores' threads and E-cores, the host thread on its own core.",
+                     "15 worker della CPU sui thread dei P-core e sugli E-core, il thread principale su un core suo."),
+    "parallel": ("One request at a time: every slot would need its own KV cache.",
+                 "Una richiesta alla volta: ogni slot vorrebbe la sua cache KV."),
+    "vision": ("Off: the image encoder (strata-vision.exe) is not built on this PC.",
+               "Spenta: l'encoder delle immagini (strata-vision.exe) non è compilato su questo PC."),
+}
+
+
+def msg(en: str, it: str) -> dict:
+    return {"en": en, "it": it}
+
+
+class LoaderError(ValueError):
+    """A form value the engine would refuse: the field, and what is expected (English and Italian)."""
+
+    def __init__(self, field: str, en: str, it: str):
+        super().__init__(f"{field}: {en}")
+        self.field, self.en, self.it = field, en, it
+
+    def body(self) -> dict:
+        return {"error": {"type": "invalid_request_error", "field": self.field, "message": str(self),
+                          "message_it": f"{self.field}: {self.it}"}}
+
+
+# ------------------------------------------------------------------------------------------------ the run config
+def _arg(args: list, flag: str):
+    if flag in args[:-1]:
+        return str(args[args.index(flag) + 1])
+    return None
+
+
+def _set_arg(args: list, flag: str, value) -> list:
+    """`flag value` in args (replaced where it is, else appended); None takes it out."""
+    a = list(args)
+    if value is not None and a.count(flag) == 1:
+        i = a.index(flag)
+        if i + 1 < len(a) and not str(a[i + 1]).startswith("--"):
+            a[i + 1] = str(value)
+        else:
+            a.insert(i + 1, str(value))
+        return a
+    while flag in a:
+        i = a.index(flag)
+        n = 2 if i + 1 < len(a) and not str(a[i + 1]).startswith("--") else 1
+        del a[i:i + n]
+    if value is not None:
+        a += [flag, str(value)]
+    return a
+
+
+def _set_switch(args: list, flag: str, on: bool) -> list:
+    a = [x for x in args if x != flag]
+    return a + [flag] if on else a
+
+
+def native_dir(cfg: dict) -> Path | None:
+    n = _arg(list(cfg.get("args") or []), "--native")
+    return Path(n).parent if n else None
+
+
+def default_mmproj(cfg: dict) -> str:
+    v = cfg.get("vision")
+    if isinstance(v, dict) and v.get("mmproj"):
+        return str(v["mmproj"])
+    d = native_dir(cfg)
+    if d is not None and d.is_dir():
+        found = sorted(d.glob("mmproj*.gguf"))
+        if found:
+            return str(found[0])
+    return ""
+
+
+def vision_exe(cfg: dict) -> Path:
+    exe = Path(cfg.get("exe") or "strata.exe")
+    if not exe.is_absolute():
+        exe = Path(cfg.get("cwd") or ROOT) / exe
+    v = cfg.get("vision")
+    if isinstance(v, dict) and v.get("exe"):
+        p = Path(v["exe"])
+        return p if p.is_absolute() else Path(cfg.get("cwd") or ROOT) / p
+    return exe.parent / ("strata-vision.exe" if os.name == "nt" else "strata-vision")
+
+
+def form_from_config(cfg: dict) -> dict:
+    """The Loader form's values for a run config (what the engine starts with; the engine's defaults where a flag is
+    absent)."""
+    a = [str(x) for x in (cfg.get("args") or [])]
+    ec = _arg(a, "--expert-cache")
+    ple = _arg(a, "--ple-ram")
+    if ple is None and any(x == "--ple-io" and y == "ram" for x, y in zip(a, a[1:])):
+        ple = "full"
+    if ple is None:
+        ple = runconfig.ple_ram_value(cfg.get("ple_ram")) if cfg.get("ple_ram") is not None else "off"
+    par = cfg.get("parallel")
+    if _arg(a, "--batch") or _arg(a, "--slots"):
+        par = int(_arg(a, "--batch") or _arg(a, "--slots"))
+    spec = _arg(a, "--spec")
+    smp = _arg(a, "--spec-min-p")
+    return {
+        "kv": _arg(a, "--kv") or "fp16",
+        "max_context": int(_arg(a, "--max-context") or 4096),
+        "kv_resident": int(_arg(a, "--kv-resident") or 0),
+        "prefill": _arg(a, "--prefill") or "off",
+        "mtp": "--mtp" in a,
+        "mtp_path": _arg(a, "--mtp") or ("mtp/rt-orca" if (ROOT / "mtp" / "rt-orca").is_dir() else ""),
+        "spec": int(spec) if spec and spec.isdigit() else (4 if "--mtp" in a else 0),
+        "spec_min_p": float(smp) if smp else 0.5,
+        "expert_cache": "auto" if ec == "auto" else int(ec) if ec and ec.isdigit() else 0,
+        "vram_reserve_mib": int(_arg(a, "--vram-reserve-mib") or 700),
+        "ple_ram": ple,
+        "pool_workers": int(_arg(a, "--pool-workers") or 0),
+        "parallel": int(par) if isinstance(par, int) and not isinstance(par, bool) and par > 1 else 1,
+        "conversation_cache_mib": int(_arg(a, "--conversation-cache-mib") or 0),
+        "vision": bool(cfg.get("vision")) or "--vision" in a,
+        "mmproj": default_mmproj(cfg),
+    }
+
+
+def _int(field, v, lo, hi, en_what, it_what):
+    if isinstance(v, str) and re.fullmatch(r"\s*\d+\s*", v):
+        v = int(v)
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise LoaderError(field, f"{en_what}: a whole number from {lo} to {hi}, not {v!r}",
+                          f"{it_what}: un numero intero da {lo} a {hi}, non {v!r}")
+    return v
+
+
+def validate(form: dict, cpus: int | None = None) -> dict:
+    """The form checked as the engine checks its flags; a LoaderError names the first bad field."""
+    if not isinstance(form, dict):
+        raise LoaderError("form", "send the form as a JSON object", "invia il modulo come oggetto JSON")
+    f = dict(form)
+    out = {}
+    kv = f.get("kv")
+    if kv not in KV_FORMATS:
+        raise LoaderError("kv", f"one of {', '.join(KV_FORMATS)}, not {kv!r}",
+                          f"uno tra {', '.join(KV_FORMATS)}, non {kv!r}")
+    out["kv"] = kv
+    out["max_context"] = _int("max_context", f.get("max_context"), CONTEXT_MIN, MODEL_MAX_CONTEXT,
+                              "max context", "contesto massimo")
+    kr = f.get("kv_resident") or 0
+    kr = _int("kv_resident", kr, 0, MODEL_MAX_CONTEXT, "KV cells in VRAM", "celle KV in VRAM")
+    if 0 < kr < KV_RESIDENT_MIN:
+        raise LoaderError("kv_resident", f"0 (all in VRAM) or at least {KV_RESIDENT_MIN} cells",
+                          f"0 (tutto in VRAM) o almeno {KV_RESIDENT_MIN} celle")
+    out["kv_resident"] = kr
+    pf = str(f.get("prefill") if f.get("prefill") is not None else "").strip().lower()
+    if pf in PREFILL_AUTO or pf == "off":
+        out["prefill"] = pf
+    elif re.fullmatch(r"\d+", pf) and PREFILL_FIXED_MIN <= int(pf) <= PREFILL_FIXED_MAX:
+        out["prefill"] = str(int(pf))
+    else:
+        raise LoaderError("prefill", f"auto, auto:16384, auto:32768, off or a chunk of {PREFILL_FIXED_MIN}-"
+                                     f"{PREFILL_FIXED_MAX} tokens, not {f.get('prefill')!r}",
+                          f"auto, auto:16384, auto:32768, off o un blocco da {PREFILL_FIXED_MIN} a "
+                          f"{PREFILL_FIXED_MAX} token, non {f.get('prefill')!r}")
+    mtp = f.get("mtp")
+    if not isinstance(mtp, bool):
+        raise LoaderError("mtp", "true or false", "vero o falso")
+    out["mtp"] = mtp
+    out["mtp_path"] = str(f.get("mtp_path") or "").strip()
+    if mtp and not out["mtp_path"]:
+        raise LoaderError("mtp", "the MTP draft layer's folder is unknown (no --mtp in the run config)",
+                          "la cartella del livello di bozza MTP non è nota (nessun --mtp nella configurazione)")
+    out["spec"] = _int("spec", f.get("spec"), 1, SPEC_MAX, "speculative window", "finestra speculativa") if mtp else 0
+    smp = f.get("spec_min_p")
+    if isinstance(smp, str):
+        try:
+            smp = float(smp)
+        except ValueError:
+            pass
+    if mtp and (isinstance(smp, bool) or not isinstance(smp, (int, float)) or not 0 <= smp <= 1):
+        raise LoaderError("spec_min_p", f"a number from 0 to 1, not {smp!r}", f"un numero da 0 a 1, non {smp!r}")
+    out["spec_min_p"] = float(smp) if mtp else 0.5
+    ec = f.get("expert_cache")
+    if ec == "auto":
+        out["expert_cache"] = "auto"
+    else:
+        out["expert_cache"] = _int("expert_cache", ec, 0, 1 << 20, "expert slots", "slot di esperti")
+    out["vram_reserve_mib"] = _int("vram_reserve_mib", f.get("vram_reserve_mib"), 0, 262144, "VRAM reserve (MiB)",
+                                   "riserva di VRAM (MiB)")
+    ple = runconfig.ple_ram_value(f.get("ple_ram"))
+    if ple is None:
+        raise LoaderError("ple_ram", f"off, auto, full or a size such as 8GiB, not {f.get('ple_ram')!r}",
+                          f"off, auto, full o una dimensione come 8GiB, non {f.get('ple_ram')!r}")
+    out["ple_ram"] = ple.lower() if ple.lower() in ("off", "auto", "full") else ple
+    out["pool_workers"] = _int("pool_workers", f.get("pool_workers") or 0, 0, max(1, (cpus or os.cpu_count() or 64)),
+                               "pool workers", "worker del pool")
+    out["parallel"] = _int("parallel", f.get("parallel") or 1, 1, PARALLEL_MAX, "parallel requests",
+                           "richieste in parallelo")
+    out["conversation_cache_mib"] = _int("conversation_cache_mib", f.get("conversation_cache_mib") or 0, 0, 1 << 20,
+                                         "conversation cache (MiB)", "cache delle conversazioni (MiB)")
+    vision = f.get("vision", False)
+    if not isinstance(vision, bool):
+        raise LoaderError("vision", "true or false", "vero o falso")
+    out["vision"] = vision
+    out["mmproj"] = str(f.get("mmproj") or "").strip()
+    if vision and not out["mmproj"]:
+        raise LoaderError("mmproj", "the mmproj file of the image encoder is needed",
+                          "serve il file mmproj dell'encoder delle immagini")
+    return out
+
+
+def apply_form(cfg: dict, form: dict) -> tuple[dict, list[str]]:
+    """The run config with the (validated) form's engine flags written into "args"; every other key stays.  Returns
+    the new config and the flags that changed."""
+    new = json.loads(json.dumps(cfg))
+    a = [str(x) for x in (new.get("args") or [])]
+    before = list(a)
+    a = _set_arg(a, "--kv", form["kv"])
+    a = _set_arg(a, "--max-context", form["max_context"])
+    a = _set_arg(a, "--kv-resident", form["kv_resident"] or None)
+    a = _set_arg(a, "--prefill", None if form["prefill"] == "off" else form["prefill"])
+    if form["mtp"]:
+        a = _set_arg(a, "--mtp", form["mtp_path"])
+        a = _set_arg(a, "--spec", form["spec"])
+        a = _set_arg(a, "--spec-min-p", f"{form['spec_min_p']:g}")
+    else:
+        for flag in ("--mtp", "--spec", "--spec-min-p"):
+            a = _set_arg(a, flag, None)
+    a = _set_arg(a, "--expert-cache", form["expert_cache"] if form["expert_cache"] != 0 else None)
+    a = _set_arg(a, "--vram-reserve-mib", form["vram_reserve_mib"])
+    if any(x == "--ple-io" and y == "ram" for x, y in zip(a, a[1:])):
+        a = _set_arg(a, "--ple-io", None)          # --ple-io ram is --ple-ram full: one setting, the form's
+    a = _set_arg(a, "--ple-ram", form["ple_ram"])
+    new.pop("ple_ram", None)                         # the args' --ple-ram wins anyway (server.ple_ram_args)
+    a = _set_arg(a, "--pool-workers", form["pool_workers"] or None)
+    a = _set_arg(a, "--conversation-cache-mib", form["conversation_cache_mib"] or None)
+    a = _set_arg(a, "--batch", None)
+    a = _set_arg(a, "--slots", None)
+    if form["parallel"] > 1:
+        new["parallel"] = form["parallel"]
+    else:
+        new.pop("parallel", None)
+    if form["vision"]:
+        exe = vision_exe(cfg)
+        if not exe.is_file():
+            raise LoaderError("vision", f"the image encoder is not built ({exe.name} is missing next to the engine)",
+                              f"l'encoder delle immagini non è compilato (manca {exe.name} accanto al motore)")
+        v = dict(new.get("vision") or {})
+        v.update(exe=str(exe), mmproj=form["mmproj"])
+        v.setdefault("gpu", True)
+        new["vision"] = v
+        a = _set_switch(a, "--vision", True)
+    else:
+        new.pop("vision", None)
+        a = _set_switch(a, "--vision", False)
+    new["args"] = a
+    changed = sorted({x for x in set(a) ^ set(before) if x.startswith("--")} |
+                     {x for x in a if x.startswith("--") and _arg(a, x) != _arg(before, x)})
+    if cfg.get("parallel") != new.get("parallel"):
+        changed.append("parallel")
+    if bool(cfg.get("vision")) != bool(new.get("vision")):
+        changed.append("vision")
+    return new, changed
+
+
+def fingerprint(model: str, form: dict, version=None) -> str:
+    keys = ("kv", "max_context", "kv_resident", "prefill", "mtp", "spec", "spec_min_p", "expert_cache",
+            "vram_reserve_mib", "ple_ram", "pool_workers", "parallel")
+    blob = json.dumps({"model": model, "engine": version, **{k: form.get(k) for k in keys}}, sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+# ------------------------------------------------------------------------------------------------ the engine's log
+_LOG_FACTS = [
+    ("pack_mib", r"([\d.]+) MiB of weights loaded from", 1.0),
+    ("proj_mib", r"native projection matrices, ([\d.]+) MiB of weights", 1.0),
+    ("head_bytes", r"native Q5_K head, (\d+) bytes", 1.0),
+    ("mtp_mib", r"draft layer loaded, ([\d.]+) MiB of VRAM", 1.0),
+    ("draft_head_mib", r"\(\+(\d+) MiB for the draft head\)", 1.0),
+    ("verify_mib", r"strata verify: window up to \d+ tokens, ([\d.]+) MiB of device buffers", 1.0),
+    ("expert_pairs", r"profile \S+: (\d+) ranked pairs", 1.0),
+    ("ple_rows", r"PLE on, table (\d+) rows", 1.0),
+    ("arena_gib", r"expert arena[^\n]*?\n?[^\n]*loaded ([\d.]+) GiB at", 1.0),
+    ("miss_us", r"the CPU pool takes (\d+) us per missed expert", 1.0),
+]
+
+
+def last_start_section(text: str) -> str:
+    """The lines of the engine's last start in its log (the server writes "engine started:" before each)."""
+    i = text.rfind("engine started:")
+    return text[i:] if i >= 0 else text
+
+
+def parse_start_log(text: str) -> dict:
+    """The model's figures from the engine's last start in its log; only what the log says (no defaults)."""
+    sec = last_start_section(text)
+    out: dict = {}
+    for key, rx, _ in _LOG_FACTS:
+        found = re.findall(rx, sec)
+        if found:
+            out[key] = float(found[-1]) if key != "miss_us" else float(found[0])
+    m = re.search(r"expert cache (\d+) slots, ([\d.]+) GiB of VRAM", sec)
+    if m and int(m.group(1)) > 0:
+        out["slot_mib"] = float(m.group(2)) * 1024 / int(m.group(1))
+    m = re.search(r"loaded ([\d.]+) GiB at [\d.]+ GiB/s", sec)
+    if m:
+        out["arena_mib"] = float(m.group(1)) * 1024
+    out.pop("arena_gib", None)
+    parts = [out.pop(k) for k in ("pack_mib", "proj_mib") if k in out]
+    if "head_bytes" in out:
+        parts.append(out.pop("head_bytes") / MIB)
+    if parts:
+        out["dense_mib"] = sum(parts)
+    return out
+
+
+def model_profile(log_path: str | None = None, info: dict | None = None) -> dict:
+    """The figures the plan uses: the engine's log where it says them, INFO arena_mib, else DEFAULT_PROFILE."""
+    prof = dict(DEFAULT_PROFILE)
+    src = {k: "default" for k in prof}
+    text = ""
+    if log_path:
+        try:
+            with open(log_path, "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - (4 << 20)))
+                text = fh.read().decode("utf-8", "replace")
+        except OSError:
+            text = ""
+    for k, v in parse_start_log(text).items():
+        prof[k] = v
+        src[k] = "log"
+    if info and isinstance(info.get("arena_mib"), (int, float)) and info["arena_mib"] > 0:
+        prof["arena_mib"] = float(info["arena_mib"])
+        src["arena_mib"] = "engine"
+    prof["sources"] = src
+    return prof
+
+
+# ------------------------------------------------------------------------------------------------ this PC's memory
+def memory_status() -> dict:
+    """Physical RAM and the commit (RAM + page file), in bytes: total_phys, avail_phys, commit_limit, commit_avail."""
+    if os.name == "nt":
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        m = MEMORYSTATUSEX()
+        m.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return {"total_phys": m.ullTotalPhys, "avail_phys": m.ullAvailPhys,
+                    "commit_limit": m.ullTotalPageFile, "commit_avail": m.ullAvailPageFile}
+    try:
+        import psutil
+        vm, sw = psutil.virtual_memory(), psutil.swap_memory()
+        return {"total_phys": vm.total, "avail_phys": vm.available, "commit_limit": vm.total + sw.total,
+                "commit_avail": vm.available + sw.free}
+    except Exception:  # noqa: BLE001 - no psutil: nothing known
+        return {}
+
+
+def process_memory(pid: int | None) -> dict:
+    """The engine process's private bytes (what it charges to the commit) and working set, in bytes."""
+    if not pid:
+        return {}
+    try:
+        import psutil
+        mi = psutil.Process(pid).memory_info()
+        return {"private": int(getattr(mi, "private", 0) or mi.rss), "working_set": int(mi.rss)}
+    except Exception:  # noqa: BLE001 - gone, or no psutil
+        return {}
+
+
+# ------------------------------------------------------------------------------------------------ the plan
+def kv_mib(form: dict) -> tuple[float, float]:
+    """(VRAM, pinned RAM) of the KV cache and the rope tables, in MiB, for every parallel slot."""
+    ctx, cell, par = form["max_context"], KV_CELL_BYTES[form["kv"]], max(1, form.get("parallel") or 1)
+    kr = form.get("kv_resident") or 0
+    streamed = kr > 0 and ctx > kr
+    cells = max(kr, KV_RESIDENT_MIN) if streamed else ctx
+    vram = cells * KV_LAYERS * cell * par / MIB + ctx * ROPE_BYTES_PER_TOKEN / MIB
+    host = ctx * KV_LAYERS * cell * par / MIB if streamed else 0.0
+    return vram, host
+
+
+def fixed_vram_mib(form: dict, prof: dict) -> dict:
+    """Everything the engine puts in VRAM besides the expert cache, by part (MiB)."""
+    kv_vram, _ = kv_mib(form)
+    parts = {"dense": prof["dense_mib"],
+             "mtp": (prof["mtp_mib"] + prof["draft_head_mib"]) if form["mtp"] else 0.0,
+             "kv": kv_vram,
+             "buffers": prof["runtime_mib"] + (prof["verify_mib"] if form["mtp"] else 0.0),
+             "vision": VISION_GPU_MIB if form.get("vision") else 0.0}
+    return parts
+
+
+def ple_full_bytes(prof: dict) -> int:
+    return int(prof["ple_rows"] * PLE_ROW_BYTES)
+
+
+def ple_choice(asked: str, full: int, room: float) -> tuple[str, int, bool]:
+    """The engine's --ple-ram decision (ple_ram.cpp choose_ple_ram): (kind, bytes, lowered)."""
+    rungs = [("full", full)] + [("cache", c) for c in PLE_LADDER if c < full]
+    a = (asked or "off").lower()
+    if a == "off":
+        return "off", 0, False
+    if a == "auto":
+        for kind, b in rungs:
+            if b <= room:
+                return kind, b, False
+        return "off", 0, False
+    if a == "full":
+        want = rungs[0]
+    else:
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(gib|gb|g|mib|mb|m)?", a)
+        size = float(m.group(1)) * (MIB if (m.group(2) or "g").startswith("m") else GIB) if m else 0
+        want = ("cache", int(size)) if size < full else rungs[0]
+    if want[1] <= room:
+        return want[0], want[1], False
+    for kind, b in rungs:
+        if b < want[1] and b <= room:
+            return kind, b, True
+    return "off", 0, True
+
+
+def plan(form: dict, prof: dict, snap: dict) -> dict:
+    """What `form` needs in VRAM, RAM and commit, next to what this PC has, and whether it fits the owner's rules.
+
+    snap: {"vram_total_mib", "vram_free_mib", "mem": memory_status(), "loaded": bool, "engine_vram_mib" (what the
+    running engine holds), "engine_private": bytes, "engine_working_set": bytes, "host_mib" (measured, optional)}."""
+    mem = snap.get("mem") or {}
+    loaded = bool(snap.get("loaded"))
+    fixed = fixed_vram_mib(form, prof)
+    fixed_total = sum(fixed.values())
+    vram_free = snap.get("vram_free_mib")
+    held = (snap.get("engine_vram_mib") or 0) if loaded else 0     # what the running engine gives back first
+    free_if_gone = None if vram_free is None else vram_free + held
+    reserve = form["vram_reserve_mib"]
+    slot = prof["slot_mib"]
+    problems, warnings = [], []
+    if form["expert_cache"] == "auto":
+        cache = max(0.0, (free_if_gone or 0) - fixed_total - reserve) if free_if_gone is not None else 0.0
+        slots = int(cache // slot)
+    else:
+        slots = int(form["expert_cache"])
+    cache = slots * slot
+    vram_engine = fixed_total + cache
+    vram_ok = True
+    if free_if_gone is not None:
+        if vram_engine + reserve > free_if_gone + 1e-6:
+            vram_ok = False
+            short = vram_engine + reserve - free_if_gone
+            problems.append(msg(f"VRAM: the plan needs {vram_engine + reserve:,.0f} MiB with the reserve, "
+                                f"{free_if_gone:,.0f} MiB are free ({short:,.0f} MiB short)",
+                                f"VRAM: il piano chiede {vram_engine + reserve:,.0f} MiB con la riserva, ne sono liberi "
+                                f"{free_if_gone:,.0f} (mancano {short:,.0f} MiB)"))
+        elif cache < MIN_EXPERT_CACHE_MIB:
+            warnings.append(msg(f"only {cache:,.0f} MiB of VRAM is left for experts: decoding will be slow",
+                                f"restano solo {cache:,.0f} MiB di VRAM per gli esperti: la generazione sarà lenta"))
+    _, kv_host = kv_mib(form)
+    host = snap.get("host_mib") or prof["host_mib"]
+    ram_parts = {"arena": prof["arena_mib"], "host": host, "kv_host": kv_host,
+                 "conversation_cache": float(form.get("conversation_cache_mib") or 0)}
+    ram_fixed = sum(ram_parts.values())
+    total_phys = mem.get("total_phys")
+    ws = (snap.get("engine_working_set") or 0) if loaded else 0
+    priv = (snap.get("engine_private") or 0) if loaded else 0
+    ram_avail = None if total_phys is None else (mem["avail_phys"] + ws) / MIB
+    commit_avail = None if mem.get("commit_limit") is None else (mem["commit_avail"] + priv) / MIB
+    # --ple-ram: the engine's own room (15% of the physical RAM kept free, in the RAM and in the commit headroom)
+    ple_kind, ple_bytes, lowered = "off", 0, False
+    if total_phys is not None:
+        keep = total_phys * RESERVE_FRAC / MIB
+        room = min(ram_avail - ram_fixed - keep, commit_avail - ram_fixed - vram_engine - keep) * MIB
+        ple_kind, ple_bytes, lowered = ple_choice(form["ple_ram"], ple_full_bytes(prof), max(0.0, room))
+        if lowered:
+            warnings.append(msg(f"--ple-ram {form['ple_ram']} does not fit: the engine would lower it to "
+                                f"{'off' if ple_kind == 'off' else f'{ple_bytes / GIB:g} GiB'}",
+                                f"--ple-ram {form['ple_ram']} non ci sta: il motore lo abbasserebbe a "
+                                f"{'off' if ple_kind == 'off' else f'{ple_bytes / GIB:g} GiB'}"))
+    ram_parts["ple"] = ple_bytes / MIB
+    ram_needed = sum(ram_parts.values())
+    commit_parts = {**ram_parts, "vram": vram_engine}
+    commit_needed = sum(commit_parts.values())
+    ram_ok = commit_ok = True
+    ram_usable = commit_usable = None
+    if total_phys is not None:
+        ram_usable = ram_avail - total_phys * RESERVE_FRAC / MIB
+        if ram_needed > ram_usable:
+            ram_ok = False
+            problems.append(msg(f"RAM: the plan needs {ram_needed / 1024:,.1f} GiB, {ram_usable / 1024:,.1f} GiB can be "
+                                f"used keeping 15% of the RAM free ({(ram_needed - ram_usable) / 1024:,.1f} GiB short)",
+                                f"RAM: il piano chiede {ram_needed / 1024:,.1f} GiB, se ne possono usare "
+                                f"{ram_usable / 1024:,.1f} tenendo libero il 15% della RAM (mancano "
+                                f"{(ram_needed - ram_usable) / 1024:,.1f} GiB)"))
+    if commit_avail is not None:
+        commit_usable = commit_avail - mem["commit_limit"] * RESERVE_FRAC / MIB
+        if commit_needed > commit_usable:
+            commit_ok = False
+            problems.append(msg(f"commit: the plan needs {commit_needed / 1024:,.1f} GiB (RAM + VRAM: Windows counts "
+                                f"both), {commit_usable / 1024:,.1f} GiB can be used keeping 15% of the commit limit "
+                                f"free and the page file as it is ({(commit_needed - commit_usable) / 1024:,.1f} GiB "
+                                "short). A larger VRAM reserve, a shorter context or closing programs lowers it",
+                                f"commit: il piano chiede {commit_needed / 1024:,.1f} GiB (RAM + VRAM: Windows conta "
+                                f"entrambe), se ne possono usare {commit_usable / 1024:,.1f} tenendo libero il 15% del "
+                                f"limite e senza far crescere il file di paging (mancano "
+                                f"{(commit_needed - commit_usable) / 1024:,.1f} GiB). Una riserva di VRAM più grande, "
+                                "un contesto più corto o chiudere programmi lo abbassano"))
+    if not mem:
+        warnings.append(msg("the PC's memory could not be read: RAM and commit are not checked",
+                            "non è stato possibile leggere la memoria del PC: RAM e commit non sono controllati"))
+    if vram_free is None:
+        warnings.append(msg("the free VRAM could not be read (NVML): the expert cache is not predicted",
+                            "non è stato possibile leggere la VRAM libera (NVML): la cache degli esperti non è stimata"))
+    r = lambda x: None if x is None else round(x, 1)   # noqa: E731
+    return {
+        "vram": {"total_mib": snap.get("vram_total_mib"), "free_mib": r(vram_free), "available_mib": r(free_if_gone),
+                 "reserve_mib": reserve, "needed_mib": r(vram_engine), "parts": {k: r(v) for k, v in fixed.items()},
+                 "expert_cache_mib": r(cache), "expert_slots": slots, "ok": vram_ok},
+        "ram": {"total_mib": r(total_phys / MIB) if total_phys else None, "available_mib": r(ram_avail),
+                "usable_mib": r(ram_usable), "needed_mib": r(ram_needed), "parts": {k: r(v) for k, v in ram_parts.items()},
+                "ok": ram_ok},
+        "commit": {"limit_mib": r(mem["commit_limit"] / MIB) if mem.get("commit_limit") else None,
+                   "available_mib": r(commit_avail), "usable_mib": r(commit_usable), "needed_mib": r(commit_needed),
+                   "parts": {k: r(v) for k, v in commit_parts.items()}, "ok": commit_ok},
+        "ple": {"asked": form["ple_ram"], "kind": ple_kind, "mib": r(ple_bytes / MIB), "lowered": lowered},
+        "fits": vram_ok and ram_ok and commit_ok,
+        "problems": problems, "warnings": warnings,
+        "basis": {"loaded": loaded, "engine_vram_mib": r(snap.get("engine_vram_mib")) if loaded else None,
+                  "engine_private_mib": r(priv / MIB) if loaded else None,
+                  "reserve_frac": RESERVE_FRAC, "profile_sources": prof.get("sources", {})},
+    }
+
+
+# ------------------------------------------------------------------------------------------------ the speed model
+def hit_rate_for(slots: int, prof: dict, cal_slots: int, cal_hit: float) -> float:
+    """The expert-cache hit rate for `slots`, from one measured point.  The cache holds the profile's most-routed
+    experts (PROFILE, no eviction), so the misses fall off fast as it grows: hit(f) = 1 - (1 - f)^k, f = slots / all
+    expert pairs, k fitted to the calibration's (slots, hit rate)."""
+    pairs = max(1.0, float(prof.get("expert_pairs") or 24576))
+    f0 = min(0.999, max(1e-6, cal_slots / pairs))
+    h0 = min(0.9999, max(1e-4, cal_hit))
+    k = math.log(1 - h0) / math.log(1 - f0)
+    f = min(1.0, max(0.0, slots / pairs))
+    return 1.0 if f >= 1 else 1 - (1 - f) ** k
+
+
+def spec_gain(mtp: bool, spec: int, accept: float) -> float:
+    """Output tokens per verify window over its cost, relative to plain decoding: the window of n tokens yields
+    1 + p + p^2 + ... + p^(n-1) tokens (p: the drafts' acceptance), and each extra token checked costs ~12% of one
+    step (the experts are shared by the window).  A documented assumption, refined by a calibration."""
+    if not mtp or spec <= 1:
+        return 1.0
+    p = min(0.95, max(0.05, accept))
+    tokens = (1 - p ** spec) / (1 - p)
+    return tokens / (1 + 0.12 * (spec - 1))
+
+
+def prefill_chunk(prefill: str, prompt_tokens: int = 8192) -> int:
+    if prefill in PREFILL_AUTO:
+        return min(8192 if prefill == "auto" else int(prefill.split(":")[1]), prompt_tokens)
+    if prefill == "off":
+        return 1
+    return min(int(prefill), prompt_tokens)
+
+
+PREFILL_EXP = math.log(2.26) / math.log(4)   # docs/DETAILS.md: 2,048 -> 8,192-token chunks, 572 -> 1,290 tok/s
+
+
+def predict_speed(form: dict, plan_out: dict, prof: dict, cal: dict | None, model_fp: str | None = None) -> dict:
+    """tok/s without and with reasoning, and the prompt-reading tok/s, for `form`, from the calibration `cal` (or the
+    seed): decode time per token = t0 + misses x 480 lookups x the CPU pool's time per missed expert; t0 is solved
+    from the calibration; the MTP window scales it by spec_gain; reasoning keeps the calibration's ratio; the prompt
+    rate scales with the chunk as (c / c0)^0.59 (the docs' 2K -> 8K gain), held within 0.5x-2x."""
+    base = cal or SEED_CALIBRATION
+    seeded = cal is None or base.get("source") == "seed"
+    bform = base.get("form") or {}
+    notes = []
+    slots = plan_out["vram"]["expert_slots"]
+    cal_slots = int(base.get("expert_slots") or slots or 1)
+    cal_hit = float(base.get("hit_rate") or 0.95)
+    hit = hit_rate_for(slots, prof, cal_slots, cal_hit) if slots else 0.0
+    t_miss = (prof.get("miss_us") or 80.0) * 1e-6 * LOOKUPS_PER_TOKEN
+    accept = float(base.get("accept_rate") or 0.6)
+    g_new = spec_gain(form["mtp"], form["spec"], accept)
+    g_old = spec_gain(bool(bform.get("mtp", True)), int(bform.get("spec") or 4), accept)
+
+    def decode(tps0):
+        if not tps0:
+            return None
+        per_window0 = g_old / tps0                     # a plain step's time at the calibration
+        t0 = per_window0 - (1 - cal_hit) * t_miss
+        if t0 <= 0:                                    # the miss model says more than the measurement: proportional
+            t0 = per_window0 * 0.5
+        step = t0 + (1 - hit) * t_miss
+        return g_new / step
+
+    plain = decode(base.get("decode_plain"))
+    reasoning = decode(base.get("decode_reasoning"))
+    visible = None
+    if base.get("decode_reasoning_visible") and base.get("decode_reasoning"):
+        visible = reasoning * base["decode_reasoning_visible"] / base["decode_reasoning"] if reasoning else None
+    pf0 = base.get("prefill")
+    prefill = None
+    if pf0:
+        c0 = prefill_chunk(str(bform.get("prefill") or "auto"), int(base.get("prefill_tokens") or 8192))
+        c1 = prefill_chunk(form["prefill"], int(base.get("prefill_tokens") or 8192))
+        factor = min(2.0, max(0.5, (c1 / max(1, c0)) ** PREFILL_EXP))
+        prefill = pf0 * factor
+        if c1 != c0:
+            notes.append(msg("prompt reading for another chunk size is scaled from the docs' 2K -> 8K gain (low "
+                             "confidence): press Calibrate after loading",
+                             "la lettura del prompt con un altro blocco è scalata dal guadagno 2K -> 8K della "
+                             "documentazione (poco affidabile): premi Calibra dopo il caricamento"))
+    if form["parallel"] > 1:
+        notes.append(msg("the speeds are for one request; several at once share the GPU",
+                         "le velocità sono per una richiesta; più richieste insieme si dividono la GPU"))
+    notes.append(msg("the maximum context changes the speed only through the VRAM it leaves to the experts; a long "
+                     "conversation decodes slower as the attention reads more",
+                     "il contesto massimo cambia la velocità solo attraverso la VRAM che lascia agli esperti; una "
+                     "conversazione lunga rallenta perché l'attenzione legge di più"))
+    same = model_fp is not None and base.get("fingerprint") == model_fp
+    confidence = "high" if same else "low" if seeded else "medium"
+    date = base.get("date") or "?"
+    basis = (msg(f"estimate from today's measurements ({date}); no calibration yet",
+                 f"stima dalle misure di oggi ({date}); nessuna calibrazione ancora") if seeded else
+             msg(f"estimate from the calibration of {date}" + (" (this configuration)" if same else
+                                                              " (another configuration)"),
+                 f"stima da calibrazione del {date}" + (" (questa configurazione)" if same else
+                                                       " (un'altra configurazione)")))
+    r = lambda x: None if x is None else round(x, 1)   # noqa: E731
+    return {"decode": r(plain), "decode_reasoning": r(reasoning), "decode_reasoning_visible": r(visible),
+            "prefill": r(prefill), "hit_rate": round(hit, 4), "confidence": confidence, "basis": basis,
+            "notes": notes, "calibrated_at": None if seeded else date}
+
+
+# ------------------------------------------------------------------------------------------------ calibration file
+def calibration_path() -> Path:
+    return Path(os.environ.get("STRATA_LOADER_DATA") or (ROOT / "data" / "loader")) / "calibration.json"
+
+
+def load_calibrations(path: Path | None = None) -> dict:
+    path = path or calibration_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and isinstance(data.get("models"), dict) else {"version": 1, "models": {}}
+    except (OSError, ValueError):
+        return {"version": 1, "models": {}}
+
+
+def best_calibration(data: dict, model: str, fp: str | None) -> dict | None:
+    """The calibration of this model with this fingerprint, else its newest one, else None."""
+    entries = ((data.get("models") or {}).get(model) or {}).get("entries") or []
+    same = [e for e in entries if e.get("fingerprint") == fp]
+    pick = (same or entries)
+    return max(pick, key=lambda e: e.get("time", 0)) if pick else None
+
+
+def save_calibration(entry: dict, model: str, path: Path | None = None) -> Path:
+    path = path or calibration_path()
+    data = load_calibrations(path)
+    m = data["models"].setdefault(model, {"entries": []})
+    m["entries"] = [e for e in m["entries"] if e.get("fingerprint") != entry.get("fingerprint")] + [entry]
+    m["entries"] = m["entries"][-20:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+# ------------------------------------------------------------------------------------------------ saved profiles
+# Named load profiles (the Loader's engine settings) and inference presets (the Chat's settings), kept next to the
+# calibration so the browser and the desktop window share them.  "Valori sicuri" is a built-in load profile that
+# cannot be renamed or deleted.
+SAFE_PROFILE_ID = "builtin:safe"
+NAME_MAX = 80
+
+
+def store_path(kind: str) -> Path:
+    return calibration_path().with_name({"profiles": "profiles.json", "presets": "presets.json"}[kind])
+
+
+def load_store(kind: str) -> list[dict]:
+    try:
+        data = json.loads(store_path(kind).read_text(encoding="utf-8"))
+        items = data.get("items") if isinstance(data, dict) else None
+        return [x for x in items if isinstance(x, dict) and isinstance(x.get("name"), str)] if isinstance(items, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _write_store(kind: str, items: list[dict]) -> None:
+    path = store_path(kind)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"version": 1, "items": items}, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _clean_name(name) -> str:
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > NAME_MAX:
+        raise LoaderError("name", f"a name of 1-{NAME_MAX} characters", f"un nome da 1 a {NAME_MAX} caratteri")
+    return " ".join(name.split())
+
+
+def _clean_preset(data) -> dict:
+    """An inference preset: the Chat settings as the page keeps them (a flat object of plain values, at most 64 KB)."""
+    if not isinstance(data, dict):
+        raise LoaderError("data", "the preset's settings as an object", "le impostazioni del preset come oggetto")
+    blob = json.dumps(data, ensure_ascii=False)
+    if len(blob) > 65536:
+        raise LoaderError("data", "at most 64 KB of settings", "al massimo 64 KB di impostazioni")
+    for k, v in data.items():
+        if not isinstance(k, str) or isinstance(v, (dict, list)) and k not in ("response_format", "stop"):
+            raise LoaderError("data", f"{k!r}: a plain value", f"{k!r}: un valore semplice")
+    return json.loads(blob)
+
+
+def store_action(kind: str, req: dict, builtin: list[dict] | None = None) -> list[dict]:
+    """save (name, data[, id]) | rename (id, name) | delete (id) | import (items): the store's items afterwards.  A
+    profile's data is a validated Loader form plus its summary; a preset's the Chat settings."""
+    items = load_store(kind)
+    action = req.get("action")
+    ids = {x.get("id") for x in builtin or []}
+
+    def new_id():
+        return f"{kind[:-1]}-{int(time.time() * 1000):x}-{len(items)}"
+
+    def clean(data):
+        if kind == "profiles":
+            form = validate(data.get("form") if isinstance(data, dict) else None)
+            summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+            return {"form": form, "summary": {k: summary.get(k) for k in ("vram_gib", "decode", "fits") if k in summary}}
+        return _clean_preset(data)
+
+    if action == "save":
+        name = _clean_name(req.get("name"))
+        data = clean(req.get("data"))
+        target = req.get("id")
+        if target in ids:
+            raise LoaderError("id", "a built-in profile cannot be changed", "un profilo predefinito non si modifica")
+        same = next((x for x in items if x.get("id") == target or (target is None and x["name"] == name)), None)
+        if same is not None:
+            same.update(name=name, data=data, updated=time.time())
+        else:
+            items.append({"id": new_id(), "name": name, "data": data, "updated": time.time()})
+    elif action == "rename":
+        if req.get("id") in ids:
+            raise LoaderError("id", "a built-in profile cannot be renamed", "un profilo predefinito non si rinomina")
+        x = next((x for x in items if x.get("id") == req.get("id")), None)
+        if x is None:
+            raise LoaderError("id", "no such item", "elemento inesistente")
+        x["name"] = _clean_name(req.get("name"))
+    elif action == "delete":
+        if req.get("id") in ids:
+            raise LoaderError("id", "a built-in profile cannot be deleted", "un profilo predefinito non si elimina")
+        if not any(x.get("id") == req.get("id") for x in items):
+            raise LoaderError("id", "no such item", "elemento inesistente")
+        items = [x for x in items if x.get("id") != req.get("id")]
+    elif action == "import":
+        incoming = req.get("items")
+        if not isinstance(incoming, list) or len(incoming) > 200:
+            raise LoaderError("items", "a list of at most 200 items", "una lista di al massimo 200 elementi")
+        for raw in incoming:
+            if not isinstance(raw, dict):
+                raise LoaderError("items", "objects with name and data", "oggetti con name e data")
+            name, data = _clean_name(raw.get("name")), clean(raw.get("data"))
+            same = next((x for x in items if x["name"] == name), None)
+            if same is not None:
+                same.update(data=data, updated=time.time())
+            else:
+                items.append({"id": new_id(), "name": name, "data": data, "updated": time.time()})
+    else:
+        raise LoaderError("action", "save, rename, delete or import", "save, rename, delete o import")
+    _write_store(kind, items)
+    return items
+
+
+def safe_profile(saved_form: dict) -> dict:
+    form = {**SAFE_DEFAULTS, "mtp_path": saved_form.get("mtp_path") or "mtp/rt-orca",
+            "mmproj": saved_form.get("mmproj", ""), "conversation_cache_mib": 0}
+    return {"id": SAFE_PROFILE_ID, "name": "Valori sicuri", "builtin": True, "data": {"form": form, "summary": {}}}
+
+
+# ------------------------------------------------------------------------------------------------ the calibration run
+CAL_PLAIN = ("Write a long, detailed essay about the history of the printing press, from Gutenberg to the digital "
+             "age. Use several paragraphs and keep writing until you are stopped.")
+CAL_REASON = ("A farmer has 17 sheep, 9 goats and 4 cows. He sells a third of the sheep (rounded down), buys twice as "
+              "many goats as he has cows, and gives away half of all his animals (rounded up). How many animals of "
+              "each kind could he have left? Explain your reasoning, then give a short final answer.")
+_WORDS = ("river mountain lantern harbor orchard meadow copper violet thunder garden silver canyon market winter "
+          "compass feather granite meteor island candle bridge forest pepper saddle anchor velvet glacier").split()
+
+
+def long_prompt(n_tokens: int, count, nonce: str) -> str:
+    """A prompt of about n_tokens (count: text -> tokens) that no cache holds: a nonce, then numbered lines."""
+    lines, i = [f"Reference log {nonce}. Read it, then answer the question at the end."], 0
+    text = lines[0]
+    while True:
+        chunk = "\n".join(f"{i + j}. {_WORDS[(i + j) % len(_WORDS)]} {_WORDS[(3 * (i + j) + 7) % len(_WORDS)]} "
+                          f"{(i + j) * 7919 % 100003}" for j in range(50))
+        i += 50
+        if count(text + "\n" + chunk) > n_tokens:
+            break
+        text += "\n" + chunk
+    return text + "\nQuestion: how many lines does the log have? Answer with the number only."
+
+
+def run_calibration(post, count, last_request, model: str, on_step=lambda step, total, what: None) -> dict:
+    """Three requests through the server's own API (post(body) -> response dict): a 512-token answer without
+    reasoning, one with reasoning (its visible and total tokens counted apart), and an ~8K-token prompt.  count(text)
+    gives tokens; last_request() the server's record of the last request (hit rate, drafts)."""
+    out: dict = {}
+    common = {"model": model, "stream": False, "temperature": 0.6, "top_p": 0.95, "top_k": 20, "seed": 1234,
+              "strata_checkpoint": False}
+    on_step(1, 3, msg("an answer without reasoning (512 tokens)", "una risposta senza ragionamento (512 token)"))
+    r = post({**common, "messages": [{"role": "user", "content": CAL_PLAIN}], "reasoning_effort": "none",
+              "max_tokens": 512})
+    t = r.get("timings") or {}
+    out["decode_plain"] = t.get("predicted_per_second")
+    out["decode_plain_tokens"] = (r.get("usage") or {}).get("completion_tokens")
+    rec = last_request() or {}
+    out["hit_rate"] = rec.get("hit_rate")
+    if t.get("draft_n"):
+        out["accept_rate"] = round(t.get("draft_n_accepted", 0) / t["draft_n"], 4)
+    on_step(2, 3, msg("an answer with reasoning", "una risposta con ragionamento"))
+    r = post({**common, "messages": [{"role": "user", "content": CAL_REASON}], "reasoning_effort": "medium",
+              "reasoning_budget_tokens": 768, "max_tokens": 1536})
+    t = r.get("timings") or {}
+    total = (r.get("usage") or {}).get("completion_tokens") or 0
+    msg_ = ((r.get("choices") or [{}])[0].get("message") or {})
+    visible = count(msg_.get("content") or "") if msg_.get("content") else 0
+    secs = (t.get("predicted_ms") or 0) / 1000
+    out["decode_reasoning"] = t.get("predicted_per_second")
+    out["decode_reasoning_visible"] = round(visible / secs, 1) if secs > 0 and visible else None
+    out["reasoning_total_tokens"], out["reasoning_visible_tokens"] = total, visible
+    on_step(3, 3, msg("reading an ~8K-token prompt", "lettura di un prompt di ~8K token"))
+    prompt = long_prompt(8000, count, nonce=hashlib.sha256(str(time.time()).encode()).hexdigest()[:12])
+    r = post({**common, "messages": [{"role": "user", "content": prompt}], "reasoning_effort": "none",
+              "max_tokens": 8})
+    t = r.get("timings") or {}
+    out["prefill"] = t.get("prompt_per_second")
+    out["prefill_tokens"] = t.get("prompt_n") or (r.get("usage") or {}).get("prompt_tokens")
+    return out
