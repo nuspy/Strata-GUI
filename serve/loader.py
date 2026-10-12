@@ -55,7 +55,9 @@ CONTEXT_MIN = 4096                   # experimental and not offered here)
 PLE_ROW_BYTES = 90                   # generate.cpp: --ple-row-cache "90 B each"; the whole table = rows x 90 B
 PLE_LADDER = (16 * GIB, 8 * GIB, 4 * GIB, 2 * GIB, GIB // 2)   # ple_ram.cpp kPleRamLadder
 LOOKUPS_PER_TOKEN = 480              # 48 MoE layers x top-10 routing (the profile's 24,576 pairs = 48 x 512 experts)
-RESERVE_FRAC = 0.15                  # the owner's rule: 15% of the RAM and of the commit limit stay free
+RESERVE_FRAC = 0.15                  # the engine's own rule for --ple-ram auto (ple_ram.cpp): 15% stays free
+FREE_SHARE_DEFAULT = 0.15            # the RAM and commit left free for other programs: the owner's rule, and the
+FREE_SHARE_MIN, FREE_SHARE_MAX = 0.10, 0.50   # default of a per-user setting (the wizard asks; never below 10%)
 VISION_GPU_MIB = 1200                # setup.py: the GPU image encoder takes ~1.2 GB
 MIN_EXPERT_CACHE_MIB = 1024          # below this the expert cache is a warning: most experts come from RAM
 PARALLEL_MAX = 8
@@ -717,29 +719,31 @@ def plan(form: dict, prof: dict, snap: dict) -> dict:
                                 f"{'off' if ple_kind == 'off' else f'{ple_bytes / GIB:g} GiB'}"))
     ram_parts["ple"] = ple_bytes / MIB
     ram_needed = sum(ram_parts.values())
+    frac = float(snap.get("free_share") or free_share())   # the RAM and commit to leave free: the per-user setting
+    pct = f"{frac * 100:g}%"
     commit_parts = {**ram_parts, "vram": vram_engine}
     commit_needed = sum(commit_parts.values())
     ram_ok = commit_ok = True
     ram_usable = commit_usable = None
     if total_phys is not None:
-        ram_usable = ram_avail - total_phys * RESERVE_FRAC / MIB
+        ram_usable = ram_avail - total_phys * frac / MIB
         if ram_needed > ram_usable:
             ram_ok = False
             problems.append(msg(f"RAM: the plan needs {ram_needed / 1024:,.1f} GiB, {ram_usable / 1024:,.1f} GiB can be "
-                                f"used keeping 15% of the RAM free ({(ram_needed - ram_usable) / 1024:,.1f} GiB short)",
+                                f"used keeping {pct} of the RAM free ({(ram_needed - ram_usable) / 1024:,.1f} GiB short)",
                                 f"RAM: il piano chiede {ram_needed / 1024:,.1f} GiB, se ne possono usare "
-                                f"{ram_usable / 1024:,.1f} tenendo libero il 15% della RAM (mancano "
+                                f"{ram_usable / 1024:,.1f} tenendo libero il {pct} della RAM (mancano "
                                 f"{(ram_needed - ram_usable) / 1024:,.1f} GiB)"))
     if commit_avail is not None:
-        commit_usable = commit_avail - mem["commit_limit"] * RESERVE_FRAC / MIB
+        commit_usable = commit_avail - mem["commit_limit"] * frac / MIB
         if commit_needed > commit_usable:
             commit_ok = False
             problems.append(msg(f"commit: the plan needs {commit_needed / 1024:,.1f} GiB (RAM + VRAM: Windows counts "
-                                f"both), {commit_usable / 1024:,.1f} GiB can be used keeping 15% of the commit limit "
+                                f"both), {commit_usable / 1024:,.1f} GiB can be used keeping {pct} of the commit limit "
                                 f"free and the page file as it is ({(commit_needed - commit_usable) / 1024:,.1f} GiB "
                                 "short). A larger VRAM reserve, a shorter context or closing programs lowers it",
                                 f"commit: il piano chiede {commit_needed / 1024:,.1f} GiB (RAM + VRAM: Windows conta "
-                                f"entrambe), se ne possono usare {commit_usable / 1024:,.1f} tenendo libero il 15% del "
+                                f"entrambe), se ne possono usare {commit_usable / 1024:,.1f} tenendo libero il {pct} del "
                                 f"limite e senza far crescere il file di paging (mancano "
                                 f"{(commit_needed - commit_usable) / 1024:,.1f} GiB). Una riserva di VRAM più grande, "
                                 "un contesto più corto o chiudere programmi lo abbassano"))
@@ -765,7 +769,7 @@ def plan(form: dict, prof: dict, snap: dict) -> dict:
         "problems": problems, "warnings": warnings,
         "basis": {"loaded": loaded, "engine_vram_mib": r(snap.get("engine_vram_mib")) if loaded else None,
                   "engine_private_mib": r(priv / MIB) if loaded else None,
-                  "reserve_frac": RESERVE_FRAC, "profile_sources": prof.get("sources", {})},
+                  "reserve_frac": frac, "profile_sources": prof.get("sources", {})},
     }
 
 
@@ -779,18 +783,21 @@ def vram_reserve_for(total_mib) -> int:
 
 
 def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: str = "", mmproj: str = "",
-                model_name: str = "", port: int = DEFAULT_PORT) -> tuple[dict, dict]:
+                model_name: str = "", port: int = DEFAULT_PORT, reserve_mib: int | None = None,
+                reserve_why: dict | None = None) -> tuple[dict, dict]:
     """("Valori sicuri" as a validated form, why each value) for this PC (`snap`: the free VRAM, RAM and commit, as
     plan() reads them; `cores`: (P, E) of a hybrid CPU) and this model (`prof`: its arena, slots, n-gram rows;
     `mtp_path`: its MTP runtime, "" without one).  The rules: 4-bit KV all in VRAM, the experts take every MiB of VRAM
     the rest leaves less a reserve sized to the card, the longest context of SAFE_CONTEXTS whose plan fits the owner's
-    rules (15% of the RAM and of the commit limit free, the page file never counted on) with at least 1 GiB of experts
-    on the GPU, MTP with a 4-token window when the model has a draft runtime, the n-gram table in the RAM that is left
-    (auto), and on a hybrid CPU setup.py's pool size."""
+    rules (the per-user share of the RAM and of the commit limit free, 15% unless the wizard changed it; the page file
+    never counted on) with at least 1 GiB of experts on the GPU, MTP with a 4-token window when the model has a draft
+    runtime, the n-gram table in the RAM that is left (auto), and on a hybrid CPU setup.py's pool size - the values
+    measured best on the example PC (SAFE_DEFAULTS).  `reserve_mib` (the configuration wizard): the VRAM to leave free
+    as the user confirmed it, with `reserve_why` saying why."""
     from serve import hardware   # noqa: PLC0415
     total = snap.get("vram_total_mib")
-    reserve = vram_reserve_for(total)
-    shared = bool(snap.get("gpu_processes")) and reserve < RESERVE_MIN_SHARED_MIB
+    reserve = vram_reserve_for(total) if reserve_mib is None else int(reserve_mib)
+    shared = reserve_mib is None and bool(snap.get("gpu_processes")) and reserve < RESERVE_MIN_SHARED_MIB
     if shared:                                         # other programs on the GPU: at least 1.5 GiB for them
         reserve = RESERVE_MIN_SHARED_MIB
     workers = hardware.hybrid_pool_workers(cores) or 0
@@ -799,21 +806,29 @@ def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: s
             "pool_workers": workers, "parallel": 1, "conversation_cache_mib": 0, "port": port, "vision": False,
             "mmproj": mmproj}
     chosen, chosen_plan, refused = None, None, None
+    # --ple-ram auto keeps the engine's own 15% free; with a larger share chosen in the wizard a fixed row cache that
+    # keeps that share is tried too (the largest of the engine's ladder), then none
+    frac = float(snap.get("free_share") or free_share())
+    ples = ["auto"] + ([f"{c / GIB:g}GiB" for c in PLE_LADDER] + ["off"] if frac > RESERVE_FRAC + 1e-9 else [])
     for ctx in SAFE_CONTEXTS:
-        form = validate({**base, "max_context": ctx})
-        p = plan(form, prof, snap)
-        enough = snap.get("vram_free_mib") is None or p["vram"]["expert_cache_mib"] >= MIN_EXPERT_CACHE_MIB
-        if p["fits"] and enough:
-            chosen, chosen_plan = form, p
+        for ple in ples:
+            form = validate({**base, "max_context": ctx, "ple_ram": ple})
+            p = plan(form, prof, snap)
+            enough = snap.get("vram_free_mib") is None or p["vram"]["expert_cache_mib"] >= MIN_EXPERT_CACHE_MIB
+            if p["fits"] and enough:
+                chosen, chosen_plan = form, p
+                break
+            if refused is None:
+                refused = p
+        if chosen is not None:
             break
-        if refused is None:
-            refused = p
     fits = chosen is not None
     if chosen is None:                                  # nothing fits now: the smallest, said so
         chosen = validate({**base, "max_context": SAFE_CONTEXTS[-1]})
         chosen_plan = plan(chosen, prof, snap)
     ctx = chosen["max_context"]
     p = chosen_plan
+    pct = f"{p['basis']['reserve_frac'] * 100:g}%"
     why = {}
     if model_name:
         why["model"] = msg(f"{model_name}: the model these values are computed for.",
@@ -830,10 +845,10 @@ def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: s
     else:
         bigger = SAFE_CONTEXTS[SAFE_CONTEXTS.index(ctx) - 1]
         why["max_context"] = msg(f"The longest context that fits this PC now: {ctx:,} tokens ({bigger:,} would not "
-                                 "keep 15% of the RAM and of the commit free, or would leave less than 1 GiB of experts "
+                                 f"keep {pct} of the RAM and of the commit free, or would leave less than 1 GiB of experts "
                                  "on the GPU).",
                                  f"Il contesto più lungo che ora entra in questo PC: {ctx:,} token ({bigger:,} non "
-                                 "lascerebbe libero il 15% della RAM e del commit, o lascerebbe meno di 1 GiB di "
+                                 f"lascerebbe libero il {pct} della RAM e del commit, o lascerebbe meno di 1 GiB di "
                                  "esperti sulla GPU).")
     kv_v, _ = kv_mib(chosen)
     why["kv"] = msg(f"4-bit KV, the fewest bytes per token: {kv_v / 1024:.1f} GiB of VRAM at this context, so more "
@@ -843,7 +858,7 @@ def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: s
     why["kv_resident"] = msg("The whole KV in VRAM (no streaming to RAM): the RAM stays for the experts.",
                              "Tutto il KV in VRAM (niente streaming in RAM): la RAM resta agli esperti.")
     why["prefill"] = msg("auto: the largest prompt chunk (up to 8,192 tokens) whose buffers the expert cache can lend.",
-                         "auto: il blocco di prompt più grande (fino a 8.192 token) i cui buffer la cache degli esperti "
+                         "auto: il blocco di prompt più grande (fino a 8,192 token) i cui buffer la cache degli esperti "
                          "può prestare.")
     if mtp_path:
         why["mtp"] = msg(f"The model's MTP draft runtime ({mtp_path}) proposes tokens the model checks in one pass.",
@@ -864,7 +879,7 @@ def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: s
                            if snap.get("vram_free_mib") is not None else
                            msg("auto: the engine takes the VRAM the rest leaves (the free VRAM could not be read here).",
                                "auto: il motore prende la VRAM lasciata dal resto (qui la VRAM libera non si legge)."))
-    why["vram_reserve_mib"] = (msg(f"{reserve / 1024:.1f} GiB of this {total / 1024:.0f} GiB card left free for the "
+    why["vram_reserve_mib"] = reserve_why if reserve_why else (msg(f"{reserve / 1024:.1f} GiB of this {total / 1024:.0f} GiB card left free for the "
                                    "desktop, the browser and the captured graphs (about 3/16 of the card, 1-6 GiB).",
                                    f"{reserve / 1024:.1f} GiB di questa scheda da {total / 1024:.0f} GiB lasciati liberi "
                                    "per desktop, browser e grafi catturati (circa 3/16 della scheda, da 1 a 6 GiB).")
@@ -877,10 +892,16 @@ def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: s
                if pk["kind"] == "cache" else "none of it (read from the disk)")
     what_it = ("tutta la tabella" if pk["kind"] == "full" else f"una cache di righe da {pk['mib'] / 1024:g} GiB"
                if pk["kind"] == "cache" else "niente (letta dal disco)")
-    why["ple_ram"] = msg(f"auto: the n-gram table in the RAM that is left with 15% of the RAM and of the commit free - "
-                         f"now {what_en}.",
-                         f"auto: la tabella n-gram nella RAM che resta lasciando libero il 15% della RAM e del commit "
-                         f"- ora {what_it}.")
+    if chosen["ple_ram"] == "auto":
+        why["ple_ram"] = msg(f"auto: the n-gram table in the RAM that is left with {pct} of the RAM and of the commit free"
+                             f" - now {what_en}.",
+                             f"auto: la tabella n-gram nella RAM che resta lasciando libero il {pct} della RAM e del "
+                             f"commit - ora {what_it}.")
+    else:
+        why["ple_ram"] = msg(f"{chosen['ple_ram']}: auto keeps only the engine's 15% free; this keeps {pct} of the RAM and "
+                             f"of the commit free - {what_en}.",
+                             f"{chosen['ple_ram']}: auto lascia libero solo il 15% del motore; così resta libero il {pct} "
+                             f"della RAM e del commit - {what_it}.")
     if workers:
         pc, ec = cores
         why["pool_workers"] = msg(f"{workers} CPU workers: the {pc} performance cores less the host thread's, and half of "
@@ -1237,6 +1258,236 @@ def safe_profile(saved_form: dict, computed: dict | None = None) -> dict:
         **SAFE_DEFAULTS, "mtp_path": saved_form.get("mtp_path") or "", "mtp": bool(saved_form.get("mtp_path")),
         "mmproj": saved_form.get("mmproj", ""), "conversation_cache_mib": 0, "model": saved_form.get("model", "")}
     return {"id": SAFE_PROFILE_ID, "name": "Valori sicuri", "builtin": True, "data": {"form": form, "summary": {}}}
+
+
+# ------------------------------------------------------------------------------------------------ per-user settings
+def settings_path() -> Path:
+    """settings.json next to the profiles (serve/models.py keeps the models folder and the default model in it)."""
+    return calibration_path().with_name("settings.json")
+
+
+def load_settings() -> dict:
+    try:
+        d = json.loads(settings_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**changes) -> dict:
+    """Merge `changes` into settings.json (a key set to None is removed); the file afterwards."""
+    s = load_settings()
+    for k, v in changes.items():
+        if v is None:
+            s.pop(k, None)
+        else:
+            s[k] = v
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(s, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+    return s
+
+
+def clean_free_share(v) -> float:
+    """The share of the RAM and of the commit limit to leave free: a number 0.10-0.50 (10-50 also read as percent)."""
+    if isinstance(v, str):
+        try:
+            v = float(v.strip().rstrip("%").replace(",", "."))
+        except ValueError:
+            v = None
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise LoaderError("free_share", f"a share from {FREE_SHARE_MIN:g} to {FREE_SHARE_MAX:g} (or a percent)",
+                          f"una quota da {FREE_SHARE_MIN:g} a {FREE_SHARE_MAX:g} (o una percentuale)")
+    if v > 1:
+        v = v / 100
+    if not FREE_SHARE_MIN - 1e-9 <= v <= FREE_SHARE_MAX + 1e-9:
+        raise LoaderError("free_share", f"at least {FREE_SHARE_MIN:.0%} and at most {FREE_SHARE_MAX:.0%}, not {v:.0%}: "
+                                        "below 10% Windows itself runs short",
+                          f"almeno il {FREE_SHARE_MIN:.0%} e al massimo il {FREE_SHARE_MAX:.0%}, non il {v:.0%}: sotto "
+                          "il 10% resta senza memoria Windows stesso")
+    return round(float(v), 4)
+
+
+def free_share() -> float:
+    """The RAM and commit to leave free for other programs (the plan's rule, the scripts' too): the share chosen in the
+    configuration wizard, else 15%.  The page file never counts as room, whatever the share."""
+    try:
+        return clean_free_share(load_settings().get("free_share", FREE_SHARE_DEFAULT))
+    except LoaderError:
+        return FREE_SHARE_DEFAULT
+
+
+# ------------------------------------------------------------------------------------------------ the wizard
+# The configuration wizard ("Configurazione guidata"): it reads this PC (RAM, commit limit and page file, the CPU's
+# cores, the GPUs and which card drives the monitors), asks what to leave to other programs, computes the settings
+# with the rules above (safe_values) for the chosen model, can measure them with the model loaded (serve/loader_api.py),
+# and saves them as the load profile and the Chat preset "Machine Default", made the defaults.
+VRAM_BASE_MIB = 512                  # a card that drives no monitor: the driver's and CUDA's own slack
+VRAM_PRIMARY_MIB = 1536              # ... the main monitor: the desktop (dwm), the browsers' GPU processes
+VRAM_SECONDARY_MIB = 384             # ... only a secondary monitor: what turning it on takes (~0.25-0.5 GB)
+MEASURE_COMMIT_MAX = 0.75            # the measurement loads the model: only while less than 75% of the commit is in use
+DISPLAY_CHOICES = ("primary", "secondary", "none")
+
+
+def _same_adapter(a: str | None, b: str | None) -> bool:
+    norm = lambda s: re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()   # noqa: E731
+    return bool(norm(a)) and bool(norm(b)) and (norm(a) == norm(b) or norm(a) in norm(b) or norm(b) in norm(a))
+
+
+def display_layout(gpus: list[dict] | None, displays: list[dict] | None, index: int = 0) -> dict:
+    """Which monitors the compute GPU drives, from Windows' display outputs (the adapter of the primary monitor, the
+    outputs attached to the desktop) and NVML's display-active flag: "primary" (the main monitor is on this card),
+    "secondary" (only another monitor - also a monitor NVML sees but that is off or not part of the desktop), "none".
+    A guess the wizard shows and asks to confirm: NVML says display active for a card whose monitor is switched off."""
+    gpu = (gpus or [])[index] if gpus and index < len(gpus) else None
+    name = (gpu or {}).get("name")
+    adapters: dict = {}
+    for d in displays or []:
+        a = adapters.setdefault(d.get("adapter") or "?", {"name": d.get("adapter") or "?", "outputs": 0, "attached": 0,
+                                                          "primary": False})
+        a["outputs"] += 1
+        a["attached"] += 1 if d.get("attached") else 0
+        a["primary"] = a["primary"] or bool(d.get("primary"))
+    primary = next((a["name"] for a in adapters.values() if a["primary"]), None)
+    mine = [a for a in adapters.values() if _same_adapter(a["name"], name)]
+    attached = sum(a["attached"] for a in mine)
+    nvml_active = (gpu or {}).get("display_active")
+    if displays is None:                               # not Windows, or not readable: NVML only
+        guess = "primary" if nvml_active else "none" if nvml_active is False else "primary"
+        basis = "nvml" if nvml_active is not None else "unknown"
+    elif primary and _same_adapter(primary, name):
+        guess, basis = "primary", "windows"
+    elif attached or nvml_active:
+        guess, basis = "secondary", "windows" if attached else "nvml"
+    else:
+        guess, basis = "none", "windows"
+    off = guess == "secondary" and not attached        # NVML only: a monitor that is off / not on the desktop
+    others = [a["name"] for a in adapters.values() if not _same_adapter(a["name"], name)]
+    if gpu is None:
+        why = msg("No NVIDIA GPU could be read (NVML): the monitors are not checked.",
+                  "Nessuna GPU NVIDIA leggibile (NVML): i monitor non si controllano.")
+    elif guess == "primary":
+        why = msg(f"The main monitor is connected to the {name}: the desktop and the browsers use its VRAM.",
+                  f"Il monitor principale è collegato alla {name}: desktop e browser usano la sua VRAM.")
+    elif guess == "secondary":
+        why = msg(f"The main monitor is on {primary or 'another card'}; the {name} also has a secondary monitor"
+                  + (" (now off or not part of the desktop: NVML still sees it)" if off else "")
+                  + ": turning it on takes a little VRAM.",
+                  f"Il monitor principale è sulla {primary or 'altra scheda'}; la {name} ha anche un monitor secondario"
+                  + (" (ora spento o fuori dal desktop: NVML lo vede comunque)" if off else "")
+                  + ": accenderlo usa un po' di VRAM.")
+    else:
+        why = msg(f"The {name} drives no monitor{f' (the main one is on {primary})' if primary else ''}: almost all its "
+                  "VRAM can go to the model.",
+                  f"La {name} non pilota nessun monitor{f' (il principale è sulla {primary})' if primary else ''}: quasi "
+                  "tutta la sua VRAM può andare al modello.")
+    return {"guess": guess, "basis": basis, "compute_adapter": name, "primary_adapter": primary,
+            "compute_attached": attached, "compute_outputs": sum(a["outputs"] for a in mine),
+            "secondary_off": off, "nvml_display_active": nvml_active, "other_adapters": others,
+            "adapters": list(adapters.values()), "why": why}
+
+
+def vram_proposal(choice: str, gpu: dict | None) -> tuple[int, dict]:
+    """(MiB of VRAM to leave free, why) for the monitor layout the user confirmed: 0.5 GiB plus what the other programs
+    hold on the card now (total - free while the model is not loaded), plus ~1.5 GiB when the card drives the main
+    monitor or ~0.4 GiB when it drives only a secondary one; rounded up to 256 MiB."""
+    total, free = (gpu or {}).get("vram_total_mib"), (gpu or {}).get("vram_free_mib")
+    others = max(0, int(total - free)) if total and free is not None else 0
+    extra = {"primary": VRAM_PRIMARY_MIB, "secondary": VRAM_SECONDARY_MIB}.get(choice, 0)
+    mib = int(math.ceil((VRAM_BASE_MIB + others + extra) / 256) * 256)
+    if total:
+        mib = min(mib, int(total * 0.5) // 256 * 256)   # never half the card or more: then the model needs another GPU
+    parts_en = [f"{VRAM_BASE_MIB / 1024:.1f} GiB for the driver", f"{others / 1024:.1f} GiB the other programs use now"]
+    parts_it = [f"{VRAM_BASE_MIB / 1024:.1f} GiB per il driver", f"{others / 1024:.1f} GiB che gli altri programmi usano ora"]
+    if choice == "primary":
+        parts_en.append(f"{extra / 1024:.1f} GiB for the main monitor (desktop, browsers)")
+        parts_it.append(f"{extra / 1024:.1f} GiB per il monitor principale (desktop, browser)")
+    elif choice == "secondary":
+        parts_en.append(f"{extra / 1024:.2f} GiB for the secondary monitor when it is on")
+        parts_it.append(f"{extra / 1024:.2f} GiB per il monitor secondario quando è acceso")
+    why = msg(f"{mib / 1024:.2f} GiB left free: " + " + ".join(parts_en) + ".",
+              f"{mib / 1024:.2f} GiB lasciati liberi: " + " + ".join(parts_it) + ".")
+    return mib, why
+
+
+def hardware_report(gpu_index: int = 0, mem: dict | None = None) -> dict:
+    """What the wizard shows in its first step: RAM, commit limit and page file, the CPU, the GPUs, the monitors."""
+    from serve import hardware   # noqa: PLC0415
+    mem = mem if mem is not None else memory_status()
+    gpus = hardware.gpus()
+    displays = hardware.displays()
+    cores = hardware.cpu_cores()
+    g = lambda b: None if b is None else round(b / GIB, 1)   # noqa: E731
+    total, limit = mem.get("total_phys"), mem.get("commit_limit")
+    used = (limit - mem["commit_avail"]) if limit and mem.get("commit_avail") is not None else None
+    gpu = (gpus or [])[gpu_index] if gpus and gpu_index < len(gpus) else None
+    cc = (gpu or {}).get("cc")
+    return {
+        "ram_gb": g(total), "ram_available_gb": g(mem.get("avail_phys")), "commit_limit_gb": g(limit),
+        "commit_used_gb": g(used), "commit_used_frac": round(used / limit, 3) if used is not None and limit else None,
+        "pagefile_gb": g(max(0, limit - total)) if limit and total else None,
+        "cpu": {"p_cores": cores[0] if cores else None, "e_cores": cores[1] if cores else None,
+                "physical": hardware.physical_cores(), "logical": os.cpu_count(),
+                "pool_workers": hardware.hybrid_pool_workers(cores) or 0},
+        "gpus": gpus, "gpu_index": gpu_index, "gpu": gpu,
+        "blackwell": None if not cc else int(cc[0]) in (10, 12),
+        "displays": displays, "layout": display_layout(gpus, displays, gpu_index),
+    }
+
+
+def wizard_proposal(report: dict) -> dict:
+    """The answers the wizard proposes: the monitor layout it detected, the VRAM to leave free for it, 15% of the RAM
+    and commit (or the share chosen before); and whether the measurement may run (commit in use under 75%)."""
+    layout = report["layout"]
+    mib, why = vram_proposal(layout["guess"], report.get("gpu"))
+    used = report.get("commit_used_frac")
+    notes = []
+    if report.get("blackwell") is False:
+        cc = (report.get("gpu") or {}).get("cc") or []
+        notes.append(msg(f"This GPU (compute capability {'.'.join(map(str, cc))}) is not a Blackwell card: the speeds "
+                         "measured for these defaults (RTX 5090) will not apply; measure them here.",
+                         f"Questa GPU (compute capability {'.'.join(map(str, cc))}) non è una Blackwell: le velocità "
+                         "misurate per questi valori (RTX 5090) non valgono; misurale qui."))
+    if not report.get("gpus"):
+        notes.append(msg("No NVIDIA GPU could be read: the VRAM is not checked and the experts' cache is not predicted.",
+                         "Nessuna GPU NVIDIA leggibile: la VRAM non si controlla e la cache degli esperti non si stima."))
+    return {"display": layout["guess"], "vram_reserve_mib": mib, "vram_why": why,
+            "free_share": free_share(), "free_share_min": FREE_SHARE_MIN, "free_share_max": FREE_SHARE_MAX,
+            "measure_allowed": used is None or used < MEASURE_COMMIT_MAX, "measure_commit_max": MEASURE_COMMIT_MAX,
+            "notes": notes}
+
+
+def chat_preset_from(sampling: dict | None) -> dict:
+    """The Chat preset "Machine Default": the model's own recommended sampling, as the Chat settings name it."""
+    names = {"temperature": "temperature", "top_p": "top_p", "top_k": "top_k", "min_p": "min_p",
+             "repetition_penalty": "repeat", "presence_penalty": "presence", "frequency_penalty": "frequency"}
+    out = {"thinking": "high"}
+    for k, v in (sampling or {}).items():
+        if k in names:
+            out[names[k]] = v
+    return out
+
+
+def save_machine_default(form: dict, summary: dict, chat: dict, info: dict) -> dict:
+    """The wizard's last step: the load profile and the Chat preset "Machine Default" (made the defaults), the RAM /
+    commit share, and what the wizard found (settings.json "machine_default")."""
+    safe = [safe_profile(form)]
+    store_action("profiles", {"action": "save", "id": MACHINE_ID, "name": MACHINE_NAME,
+                              "data": {"form": form, "summary": summary}}, safe)
+    store_action("profiles", {"action": "set_default", "id": MACHINE_ID}, safe)
+    store_action("presets", {"action": "save", "id": MACHINE_ID, "name": MACHINE_NAME, "data": chat})
+    store_action("presets", {"action": "set_default", "id": MACHINE_ID})
+    save_settings(free_share=clean_free_share(info.get("free_share", FREE_SHARE_DEFAULT)),
+                  machine_default={**info, "time": time.time(), "date": time.strftime("%Y-%m-%d %H:%M")})
+    return {"profile": MACHINE_ID, "preset": MACHINE_ID, "default_profile": default_id("profiles"),
+            "default_preset": default_id("presets"), "free_share": free_share()}
+
+
+def machine_default() -> dict | None:
+    """The saved "Machine Default" load profile (None until the wizard ran)."""
+    return next((x for x in load_store("profiles") if x.get("id") == MACHINE_ID), None)
 
 
 # ------------------------------------------------------------------------------------------------ the calibration run

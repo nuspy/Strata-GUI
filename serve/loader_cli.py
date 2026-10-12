@@ -21,6 +21,14 @@ app (desktop/StrataApp).  Every command prints one JSON object on stdout (Italia
   running [--ports 7232,7300]
       the Strata servers of this folder that answer: the pid files in logs/ (strata-orca*.pid) and a /health probe on
       their ports, on the given ports and on every profile's port
+  wizard [--base CFG] [--model MODEL] [--display auto|primary|secondary|none] [--free-share 15] [--vram-libera GB]
+         [--port N] [--dry] [--force]
+      the configuration wizard without a page (agents, scripts): reads this PC (RAM, commit, page file, CPU, GPUs and
+      which card drives the monitors), takes the answers from the flags (else what it proposes: the detected monitor
+      layout, 15% of the RAM and commit free, the VRAM reserve for that layout), computes the settings for the model
+      and saves them as the load profile and the Chat preset "Machine Default", made the defaults (--dry: only says
+      what it would save).  The measurement with the model loaded is in the Loader's wizard.  Exit 0 saved (or --dry),
+      2 the settings do not fit this PC now (nothing saved without --force), 3 invalid values or no model
 """
 from __future__ import annotations
 
@@ -278,6 +286,66 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
     return 0, out
 
 
+def wizard(base: Path, model: str | None, display: str, share, vram_gb: float | None, port: int | None,
+           dry: bool, force: bool) -> tuple[int, dict]:
+    """`wizard`: the Loader's configuration wizard, non-interactive."""
+    from serve import hardware   # noqa: PLC0415
+    try:
+        cfg = base_config(base)
+        share = L.clean_free_share(L.free_share() if share is None else share)
+    except (OSError, ValueError) as e:
+        return 3, {"ok": False, "error": str(e), "error_it": getattr(e, "it", str(e))}
+    gpu_index = int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0
+    report = L.hardware_report(gpu_index)
+    proposal = L.wizard_proposal(report)
+    choice = proposal["display"] if display == "auto" else display
+    cur = L.native_model(cfg) if base.is_file() else ""
+    want = M.resolve_model_arg(model) or model if model else (M.default_model() or cur)
+    if not want:
+        return 3, {"ok": False, "error": NO_MODEL["en"], "error_it": NO_MODEL["it"]}
+    rec = M.find(want, cur) if not L.same_path(want, cur) else None
+    if rec is None and not L.same_path(want, cur):
+        return 3, {"ok": False, "error": f"model: {want} is not in the models folder",
+                   "error_it": f"modello: {want} non è nella cartella dei modelli"}
+    prof = M.model_profile(rec) if rec else L.model_profile(cfg.get("log"))
+    mtp = (rec or {}).get("mtp") or ("" if rec else L.form_from_config(cfg).get("mtp_path") or "")
+    mmproj = ((rec or {}).get("projectors") or [""])[0] if rec else (L.form_from_config(cfg).get("mmproj") or "")
+    sampling = (rec or {}).get("sampling") or M.model_sampling(want)
+    name = rec["name"] if rec else M.display_name(want)
+    snap = {**snapshot_now(gpu_index), "free_share": share}
+    if vram_gb is not None:
+        reserve = int(round(vram_gb * 1024))
+        why_r = L.msg(f"{vram_gb:g} GB left free (--vram-libera).", f"{vram_gb:g} GB lasciati liberi (--vram-libera).")
+    else:
+        reserve, why_r = L.vram_proposal(choice, report.get("gpu"))
+    form, why = L.safe_values(prof, snap, hardware.cpu_cores(), mtp, (rec or {}).get("id") or want, mmproj, name,
+                              port or L.DEFAULT_PORT, reserve_mib=reserve, reserve_why=why_r)
+    p = L.plan(form, prof, snap)
+    chat = L.chat_preset_from(sampling)
+    out = {"ok": p["fits"], "detected": {k: report["layout"][k] for k in ("guess", "primary_adapter", "compute_adapter",
+                                                                          "compute_attached", "secondary_off",
+                                                                          "nvml_display_active")},
+           "hardware": {k: report[k] for k in ("ram_gb", "commit_limit_gb", "commit_used_frac", "pagefile_gb", "cpu")},
+           "answers": {"display": choice, "free_share": share, "vram_reserve_mib": reserve},
+           "model": name, "sampling": sampling, "form": form, "chat": chat,
+           "why_it": {k: v["it"] for k, v in why.items()}, "problems_it": [x["it"] for x in p["problems"]],
+           "summary_it": (f"contesto {form['max_context']:,} token".replace(",", ".") +
+                          f", VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} esperti), "
+                          f"RAM ~{(p['ram']['needed_mib'] or 0) / 1024:.1f} GiB, commit "
+                          f"~{(p['commit']['needed_mib'] or 0) / 1024:.1f} GiB")}
+    if not p["fits"] and not force:
+        out["saved"] = False
+        return 2, out
+    if dry:
+        out["saved"] = False
+        return 0, out
+    summary = {"vram_gib": round((p["vram"]["needed_mib"] or 0) / 1024, 1), "fits": p["fits"], "model_name": name}
+    out["saved"] = L.save_machine_default(form, summary, chat, {"display": choice, "free_share": share,
+                                                                 "vram_reserve_mib": reserve, "model": form["model"],
+                                                                 "measured": False, "source": "loader_cli"})
+    return 0, out
+
+
 def prepare(model: str, dry: bool = False) -> int:
     """Avvia-Strata.ps1 -Prepara: the model's preparation (serve/models.py) in this window, its log printed as it
     goes; the last line is a JSON object.  Exit 0 prepared, 1 failed or cancelled, 3 refused (why)."""
@@ -330,6 +398,15 @@ def main(argv=None) -> int:
     dm = sub.add_parser("default-model")
     dm.add_argument("--set")
     dm.add_argument("--clear", action="store_true")
+    wz = sub.add_parser("wizard")
+    wz.add_argument("--base", default=str(ROOT / "strata-orca-iq3_xxs.json"))
+    wz.add_argument("--model")
+    wz.add_argument("--display", choices=["auto", *L.DISPLAY_CHOICES], default="auto")
+    wz.add_argument("--free-share")
+    wz.add_argument("--vram-libera", type=float)
+    wz.add_argument("--port", type=int)
+    wz.add_argument("--dry", action="store_true")
+    wz.add_argument("--force", action="store_true")
     pr = sub.add_parser("prepare")
     pr.add_argument("--model", required=True)
     pr.add_argument("--dry", action="store_true")
@@ -345,6 +422,13 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "prepare":
         return prepare(a.model, a.dry)
+    if a.cmd == "wizard":
+        try:
+            code, out = wizard(Path(a.base), a.model, a.display, a.free_share, a.vram_libera, a.port, a.dry, a.force)
+        except L.LoaderError as e:
+            code, out = 3, {"ok": False, "error": str(e), "error_it": f"{e.field}: {e.it}"}
+        print(json.dumps(out, ensure_ascii=False))
+        return code
     if a.cmd == "models-dir":
         if a.set is not None:
             p, err = M.set_models_dir(a.set)

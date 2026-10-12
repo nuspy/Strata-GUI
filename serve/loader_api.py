@@ -193,7 +193,7 @@ def view(svc) -> tuple[int, dict]:
         "limits": {"max_context": L.MODEL_MAX_CONTEXT, "min_context": L.CONTEXT_MIN, "kv_formats": list(L.KV_FORMATS),
                    "kv_cell_bytes": L.KV_CELL_BYTES, "kv_resident_min": L.KV_RESIDENT_MIN, "spec_max": L.SPEC_MAX,
                    "parallel_max": L.PARALLEL_MAX, "prefill_auto": list(L.PREFILL_AUTO),
-                   "prefill_fixed": [L.PREFILL_FIXED_MIN, L.PREFILL_FIXED_MAX], "reserve_frac": L.RESERVE_FRAC,
+                   "prefill_fixed": [L.PREFILL_FIXED_MIN, L.PREFILL_FIXED_MAX], "reserve_frac": L.free_share(),
                    "cpus": __import__("os").cpu_count()},
         "vision": vision_info(cfg),
         "calibration": cal, "calibration_fingerprint": fp,
@@ -203,16 +203,16 @@ def view(svc) -> tuple[int, dict]:
     }
 
 
-def safe_for(svc, cfg: dict, model_id: str | None = None) -> tuple[dict, dict]:
-    """"Valori sicuri" computed for this PC (the live snapshot, the CPU's cores) and a model: `model_id` (another one
-    from the folder), else the run config's own (its figures from the engine's log)."""
-    from serve import hardware   # noqa: PLC0415
+def model_context(svc, cfg: dict, model_id: str | None = None) -> dict:
+    """What the computed values need about a model: `model_id` (another one from the folder), else the run config's
+    own (its figures from the engine's log): its plan figures, MTP runtime, projector, name, recommended sampling."""
     saved = L.form_from_config(cfg)
     rec = model_of(cfg, {"model": model_id}) if model_id else None
     if rec is not None:
         prof = M.model_profile(rec)
         model, name, mtp = rec["id"], rec["name"], rec.get("mtp") or ""
         mmproj = (rec.get("projectors") or [""])[0]
+        sampling = rec.get("sampling") or M.model_sampling(rec["id"])
     else:
         prof = L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
                                getattr(svc.engine, "info", None))
@@ -222,8 +222,19 @@ def safe_for(svc, cfg: dict, model_id: str | None = None) -> tuple[dict, dict]:
         mtp = (cur or {}).get("mtp") or (saved.get("mtp_path") if saved.get("mtp_path") and
                                          M.mtp_ready(M.ROOT / saved["mtp_path"]) else "")
         mmproj = saved.get("mmproj", "") or ((cur or {}).get("projectors") or [""])[0]
-    snap = snapshot(svc, cfg, prof)
-    return L.safe_values(prof, snap, hardware.cpu_cores(), mtp, model, mmproj, name, L.DEFAULT_PORT)
+        sampling = dict(getattr(svc, "model_defaults", {}) or {}) or (M.model_sampling(model) if model else {})
+    return {"rec": rec, "prof": prof, "model": model, "name": name, "mtp": mtp, "mmproj": mmproj,
+            "sampling": sampling, "own": rec is None}
+
+
+def safe_for(svc, cfg: dict, model_id: str | None = None) -> tuple[dict, dict]:
+    """"Valori sicuri" computed for this PC (the live snapshot, the CPU's cores) and a model: `model_id` (another one
+    from the folder), else the run config's own (its figures from the engine's log)."""
+    from serve import hardware   # noqa: PLC0415
+    m = model_context(svc, cfg, model_id)
+    snap = snapshot(svc, cfg, m["prof"])
+    return L.safe_values(m["prof"], snap, hardware.cpu_cores(), m["mtp"], m["model"], m["mmproj"], m["name"],
+                         L.DEFAULT_PORT)
 
 
 def safe_post(svc, req: dict) -> tuple[int, dict]:
@@ -568,3 +579,211 @@ def start_calibration(svc) -> tuple[int, dict]:
              message=L.msg("calibrating", "calibrazione in corso"))
     threading.Thread(target=_calibrate, args=(svc,), daemon=True, name="strata-calibrate").start()
     return 202, {"status": "calibrating"}
+
+
+# ------------------------------------------------------------------------------------------------ the wizard
+def _gpu_index(cfg: dict) -> int:
+    return int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0
+
+
+def wizard_view(svc) -> tuple[int, dict]:
+    """GET /loader/wizard: this PC as the wizard's first step shows it (RAM, commit and page file, CPU, GPUs, which card
+    drives the monitors), the answers it proposes, the run config's model and its recommended sampling, and whether a
+    "Machine Default" exists already."""
+    cfg = _cfg(svc)
+    if cfg is None:
+        return 404, {"error": {"message": "this server was started without a run config"}}
+    report = L.hardware_report(_gpu_index(cfg))
+    m = model_context(svc, cfg)
+    return 200, {"hardware": report, "proposal": L.wizard_proposal(report),
+                 "model": {"id": m["model"], "name": m["name"], "sampling": m["sampling"], "mtp": m["mtp"]},
+                 "machine_default": L.machine_default(), "settings": (L.load_settings().get("machine_default") or None),
+                 "loaded": svc.loaded(), "job": dict(getattr(svc, "wizard_job", None) or {"phase": "idle"})}
+
+
+def _wizard_answers(req: dict) -> tuple[str, float, int | None]:
+    display = req.get("display")
+    if display not in L.DISPLAY_CHOICES:
+        raise L.LoaderError("display", "primary, secondary or none", "primary, secondary o none")
+    share = L.clean_free_share(req.get("free_share", L.FREE_SHARE_DEFAULT))
+    r = req.get("vram_reserve_mib")
+    reserve = None if r is None else L._int("vram_reserve_mib", r, 0, 262144, "VRAM reserve (MiB)", "riserva di VRAM (MiB)")
+    return display, share, reserve
+
+
+def wizard_compute(svc, req: dict) -> dict:
+    """The wizard's settings for this PC and the chosen model: safe_values with the VRAM reserve and the RAM / commit
+    share the user confirmed (the tested values: 4-bit KV, prefill auto, MTP spec 4 / spec-min-p 0.5, --ple-ram auto,
+    the CPU workers, the longest context that fits), its plan and predicted speed, and the Chat preset."""
+    from serve import hardware   # noqa: PLC0415
+    cfg = _cfg(svc) or {}
+    display, share, reserve = _wizard_answers(req)
+    m = model_context(svc, cfg, req.get("model") or None)
+    snap = {**snapshot(svc, cfg, m["prof"]), "free_share": share}
+    gpus = hardware.gpus() or []
+    gpu = gpus[_gpu_index(cfg)] if _gpu_index(cfg) < len(gpus) else None
+    if reserve is None:
+        reserve, why_r = L.vram_proposal(display, gpu)
+    else:
+        why_r = L.msg(f"{reserve / 1024:.2f} GiB left free, as chosen in the wizard.",
+                      f"{reserve / 1024:.2f} GiB lasciati liberi, come scelto nella procedura guidata.")
+    port = req.get("port") or L.form_from_config(cfg).get("port") or L.DEFAULT_PORT
+    form, why = L.safe_values(m["prof"], snap, hardware.cpu_cores(), m["mtp"], m["model"], m["mmproj"], m["name"],
+                              int(port), reserve_mib=reserve, reserve_why=why_r)
+    p = L.plan(form, m["prof"], snap)
+    p["warnings"] += L.reserve_warnings(form, snap.get("gpu_processes"))
+    version = (getattr(svc.engine, "info", {}) or {}).get("version")
+    slug = m["rec"]["slug"] if m["rec"] else svc.model
+    fp = L.fingerprint(slug, form, version)
+    speed = L.predict_speed(form, p, m["prof"], L.best_calibration(L.load_calibrations(), slug, fp), fp)
+    return {"form": form, "why": why, "plan": p, "speed": speed, "chat": L.chat_preset_from(m["sampling"]),
+            "sampling": m["sampling"], "model_name": m["name"], "own_model": m["own"],
+            "summary": {"vram_gib": round((p["vram"]["needed_mib"] or 0) / 1024, 1), "decode": speed.get("decode"),
+                        "fits": p["fits"], "model_name": m["name"]},
+            "answers": {"display": display, "free_share": share, "vram_reserve_mib": reserve}}
+
+
+def wizard_save(req: dict) -> dict:
+    """The "Machine Default" load profile and Chat preset from the wizard's (computed or measured) settings."""
+    form = L.validate(req.get("form"))
+    chat = L._clean_preset(req.get("chat") if isinstance(req.get("chat"), dict) else {})
+    display, share, _ = _wizard_answers(req)
+    summary = req.get("summary") if isinstance(req.get("summary"), dict) else {}
+    info = {"display": display, "free_share": share, "vram_reserve_mib": form["vram_reserve_mib"],
+            "model": form.get("model"), "measured": bool(req.get("measured")),
+            "results": [{k: r.get(k) for k in ("spec", "max_context", "decode_plain", "decode_reasoning", "prefill",
+                                                "hit_rate", "accept_rate", "ram_left", "commit_left")}
+                        for r in req["results"] if isinstance(r, dict)] if isinstance(req.get("results"), list) else None}
+    out = L.save_machine_default(form, {k: summary.get(k) for k in ("vram_gib", "decode", "fits", "model_name")
+                                        if k in summary}, chat, info)
+    print(f"[strata] wizard: \"Machine Default\" saved (context {form['max_context']}, VRAM left free "
+          f"{form['vram_reserve_mib']} MiB, {share:.0%} of the RAM and commit free) and made the default", flush=True)
+    return {**out, "form": form, "chat": chat}
+
+
+def wizard_post(svc, req: dict) -> tuple[int, dict]:
+    """POST /loader/wizard: compute (the answers) | measure (load and calibrate the computed settings; a job) | save
+    (the "Machine Default" profile and preset, made the defaults)."""
+    action = req.get("action")
+    try:
+        if action == "compute":
+            return 200, wizard_compute(svc, req)
+        if action == "measure":
+            return start_measure(svc, req)
+        if action == "save":
+            return 200, wizard_save(req)
+    except L.LoaderError as e:
+        return 400, e.body()
+    except OSError as e:
+        return 500, {"error": {"type": "server_error", "message": f"not saved: {e}"}}
+    return 400, {"error": {"type": "invalid_request_error", "message": "action: compute, measure or save",
+                           "message_it": "action: compute, measure o save"}}
+
+
+def _wjob(svc, **kw) -> None:
+    svc.wizard_job = {**(getattr(svc, "wizard_job", None) or {}), **kw, "updated": time.time()}
+
+
+def start_measure(svc, req: dict) -> tuple[int, dict]:
+    """The wizard's optional measurement: only with the run config's own model (another one needs a restart first) and
+    while less than 75% of the commit limit is in use."""
+    if (getattr(svc, "wizard_job", None) or {}).get("phase") == "running" or _job(svc).get("phase") in BUSY_PHASES:
+        return 409, {"error": {"type": "busy", "message": "a load, a calibration or a measurement is already running",
+                               "message_it": "è già in corso un caricamento, una calibrazione o una misura"}}
+    cfg = _cfg(svc)
+    if cfg is None:
+        return 404, {"error": {"message": "this server was started without a run config"}}
+    form = L.validate(req.get("form"))
+    if model_of(cfg, form) is not None:
+        return 409, {"error": {"type": "model_changed",
+                               "message": "measure the model the server runs: load the chosen model first (the app "
+                                          "restarts the server), then measure",
+                               "message_it": "si misura il modello del server: carica prima il modello scelto (l'app "
+                                             "riavvia il server), poi misura"}}
+    mem = L.memory_status()
+    if mem.get("commit_limit"):
+        used = 1 - mem["commit_avail"] / mem["commit_limit"]
+        if used >= L.MEASURE_COMMIT_MAX:
+            return 409, {"error": {"type": "commit", "message": f"{used:.0%} of the commit limit is in use: the "
+                                   "measurement loads the model only below 75%; close programs or skip it",
+                                   "message_it": f"è in uso il {used:.0%} del limite di commit: la misura carica il "
+                                   "modello solo sotto il 75%; chiudi dei programmi o saltala"}}
+    share = L.clean_free_share(req.get("free_share", L.free_share()))
+    svc.wizard_job = {"phase": "running", "started": time.time(), "results": [], "best": None,
+                      "message": L.msg("measuring", "misuro")}
+    threading.Thread(target=_measure, args=(svc, form, share), daemon=True, name="strata-wizard").start()
+    return 202, {"status": "measuring"}
+
+
+def _wait_loader(svc, timeout: float = 1800.0) -> dict:
+    end = time.time() + timeout
+    while time.time() < end:
+        j = dict(_job(svc))
+        if j.get("phase") in ("ready", "error", "idle"):
+            return j
+        time.sleep(0.25)
+    return {"phase": "error", "message": L.msg("the load took longer than 30 minutes",
+                                                "il caricamento ha superato i 30 minuti")}
+
+
+def _measure(svc, form: dict, share: float) -> None:
+    """Load each candidate (the computed settings; with MTP also a 6-token window: the engine takes --spec only when it
+    starts, so each one is a reload), compare the memory really left free with the share to keep (one context step
+    shorter and again when it is under it, at most twice), calibrate, keep the fastest, and load it."""
+    cands = [form] + ([{**form, "spec": 6}] if form.get("mtp") and form.get("spec") != 6 else [])
+    results = []
+    try:
+        for i, cand in enumerate(cands, 1):
+            f = dict(cand)
+            left_ram = left_commit = None
+            over = False
+            for attempt in range(3):
+                _wjob(svc, step=i, steps=len(cands), message=L.msg(
+                    f"candidate {i}/{len(cands)}: loading with spec {f['spec']}, {f['max_context']:,} tokens",
+                    f"candidato {i}/{len(cands)}: carico con spec {f['spec']}, {f['max_context']:,} token"))
+                code, out = apply(svc, {"form": f})
+                if code not in (200, 202):
+                    raise RuntimeError((out.get("error") or {}).get("message") or f"HTTP {code}")
+                job = _wait_loader(svc) if code == 202 else {"phase": "ready"}
+                if job.get("phase") != "ready":
+                    raise RuntimeError((job.get("message") or {}).get("en") or "the model did not load")
+                mem = L.memory_status()
+                left_ram = mem["avail_phys"] / mem["total_phys"] if mem.get("total_phys") else None
+                left_commit = mem["commit_avail"] / mem["commit_limit"] if mem.get("commit_limit") else None
+                over = any(x is not None and x < share for x in (left_ram, left_commit))
+                smaller = [c for c in L.SAFE_CONTEXTS if c < f["max_context"]]
+                if over and smaller and attempt < 2:
+                    _wjob(svc, message=L.msg(f"less memory is free than planned: {f['max_context']:,} -> {smaller[0]:,} "
+                                             "tokens", f"resta meno memoria libera del previsto: {f['max_context']:,} -> "
+                                             f"{smaller[0]:,} token"))
+                    f = {**f, "max_context": smaller[0]}
+                    continue
+                break
+            _wjob(svc, message=L.msg(f"candidate {i}/{len(cands)}: calibrating",
+                                     f"candidato {i}/{len(cands)}: calibrazione"))
+            post = getattr(svc, "loader_post", None) or _self_post(svc)
+            count = lambda text: len(svc.tok.encode(text))            # noqa: E731
+            last = lambda: (svc.metrics().get("requests") or [None])[0]   # noqa: E731
+            cal = L.run_calibration(post, count, last, svc.model)
+            results.append({"form": f, "spec": f["spec"], "max_context": f["max_context"],
+                            "decode_plain": cal.get("decode_plain"), "decode_reasoning": cal.get("decode_reasoning"),
+                            "prefill": cal.get("prefill"), "hit_rate": cal.get("hit_rate"),
+                            "accept_rate": cal.get("accept_rate"),
+                            "ram_left": None if left_ram is None else round(left_ram, 3),
+                            "commit_left": None if left_commit is None else round(left_commit, 3), "over": over})
+            _wjob(svc, results=list(results))
+        timed = [r for r in results if r["decode_plain"]]
+        best = max(timed, key=lambda r: (r["decode_plain"], r["decode_reasoning"] or 0)) if timed else results[0]
+        if best["form"] != results[-1]["form"]:                     # the engine runs the last one: load the best
+            _wjob(svc, message=L.msg("loading the fastest", "carico il più veloce"))
+            code, _ = apply(svc, {"form": best["form"]})
+            if code == 202:
+                _wait_loader(svc)
+        note = None if timed else L.msg("the engine reported no speed (the mock engine keeps no clock): the computed "
+                                        "settings are kept", "il motore non ha dato velocità (il motore finto non misura "
+                                        "il tempo): restano i valori calcolati")
+        _wjob(svc, phase="done", finished=time.time(), best=best, note=note, results=list(results),
+              message=L.msg("measured", "misura fatta"))
+    except Exception as e:  # noqa: BLE001 - said on the page; the computed settings stay
+        _wjob(svc, phase="error", finished=time.time(), results=list(results),
+              message=L.msg(f"the measurement stopped: {e}", f"la misura si è fermata: {e}"))
