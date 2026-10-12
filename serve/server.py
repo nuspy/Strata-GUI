@@ -4447,29 +4447,59 @@ def openai_collect(chunks) -> dict:
     return out
 
 
-def structured_chunks(chunks, validator):
-    """Buffer structured streams so a client never receives unvalidated content."""
-    buffered = []
-    heartbeat = time.monotonic()
-    try:
-        for chunk in chunks:
-            progress = chunk is not None and "prompt_progress" in chunk
-            if chunk is not None and not progress:
-                buffered.append(chunk)      # a progress chunk carries no content: there is nothing in it to validate
-            if chunk is None or progress or time.monotonic() - heartbeat >= 1:
-                heartbeat = time.monotonic()
-                yield chunk if progress else None
+STRUCTURED_RETRIES = 2      # validate-and-retry: the engine has no grammar decoder, so a rejected answer is asked again
+
+
+def structured_retries(req: dict, default: int = STRUCTURED_RETRIES) -> int:
+    """How often a structured answer that fails its validation is generated again: the request's
+    "strata_structured_retries" (0-5), else the server's default (the config's "structured_retries")."""
+    v = (req or {}).get("strata_structured_retries")
+    if v is None:
+        return default
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 5:
+        raise ValueError("strata_structured_retries: a whole number from 0 to 5")
+    return v
+
+
+def structured_chunks(chunks, validator, regenerate=None, retries: int = 0):
+    """Buffer structured streams so a client never receives unvalidated content.  The engine cannot constrain its
+    sampling to a schema, so an answer that is not valid JSON or fails the schema is generated again with the error
+    fed back (regenerate(error, bad_text) -> the next attempt's chunks), up to `retries` more times; an answer cut by
+    max_tokens is not retried (a bigger budget is what it needs).  The final chunk says how many attempts it took
+    ("strata_structured": {"attempts": n, "constrained": false})."""
+    attempt = 0
+    while True:
+        buffered = []
+        heartbeat = time.monotonic()
+        try:
+            for chunk in chunks:
+                progress = chunk is not None and "prompt_progress" in chunk
+                if chunk is not None and not progress:
+                    buffered.append(chunk)  # a progress chunk carries no content: there is nothing in it to validate
+                if chunk is None or progress or time.monotonic() - heartbeat >= 1:
+                    heartbeat = time.monotonic()
+                    yield chunk if progress else None
+        finally:
+            chunks.close()
         result = openai_collect(buffered)
         choice = result["choices"][0]
-        content = validated_json(choice["message"]["content"], validator, choice["finish_reason"])
+        try:
+            content = validated_json(choice["message"]["content"], validator, choice["finish_reason"])
+        except StructuredOutputError as e:
+            if regenerate is None or attempt >= retries or choice["finish_reason"] != "stop":
+                raise
+            attempt += 1
+            print(f"[strata] structured output: attempt {attempt} rejected ({e}); generating it again "
+                  f"({retries - attempt + 1} left)", flush=True)
+            chunks = regenerate(str(e), choice["message"]["content"] or "")
+            continue
         yield buffered[0]
         delta = {"content": content}
         if choice["message"].get("reasoning_content"):
             delta["reasoning_content"] = choice["message"]["reasoning_content"]
         yield {**buffered[0], "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
-        yield buffered[-1]
-    finally:
-        chunks.close()
+        yield {**buffered[-1], "strata_structured": {"attempts": attempt + 1, "constrained": False}}
+        return
 
 
 # ------------------------------------------------------------------------------------------------ Anthropic
@@ -5389,7 +5419,17 @@ def make_handler(svc: Service):
                                {t["name"] for t in extra}) if use_mcp else None
             chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force)
             if validator is not None:
-                chunks = structured_chunks(chunks, validator)
+                retries = structured_retries(req, getattr(svc, "structured_retries", STRUCTURED_RETRIES))
+                asked = messages
+
+                def regenerate(error, bad_text):
+                    # validate-and-retry: the rejected answer and why, then the same request again
+                    again = asked + [{"role": "assistant", "content": bad_text},
+                                     {"role": "user", "content": f"Your answer was rejected: {error}. Reply again "
+                                      "with only the corrected JSON object that matches the schema - no other text."}]
+                    ids2, thinking2, max2 = svc.prepare(again, tools, kw, max_req, force=force, req=req)
+                    return openai_chunks(svc, req, ids2, thinking2, tools, max2, cancel, force=force)
+                chunks = structured_chunks(chunks, validator, regenerate if retries and not use_mcp else None, retries)
             chunks = self._capture(chunks, "openai")
             if not req.get("stream"):
                 return self._json(200, openai_collect(chunks))
@@ -6381,6 +6421,11 @@ def main() -> int:
         raise SystemExit(f"[strata] config \"repeat_stop_tokens\" must be a whole number >= 0 (0 = off), not {rs!r}")
     svc.repeat_stop_tokens = rs
     svc.effort_end = bool(effort_end)                   # #458: "effort_position": "end" with an engine that has it
+    svc.engine_extra_args = list(effort_end or [])      # the Loader's reload starts the engine with them too
+    sr = cfg.get("structured_retries", STRUCTURED_RETRIES)   # response_format: how often a rejected answer is redone
+    if isinstance(sr, bool) or not isinstance(sr, int) or not 0 <= sr <= 5:
+        raise SystemExit(f"[strata] config \"structured_retries\" must be a whole number from 0 to 5, not {sr!r}")
+    svc.structured_retries = sr
     if cfg.get("reasoning_budget_tokens") is not None:  # #123: a default thinking budget for every request
         try:
             svc.reasoning_budget_tokens = cfg["reasoning_budget_tokens"]

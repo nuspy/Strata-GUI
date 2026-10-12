@@ -118,9 +118,37 @@ class Structured(unittest.TestCase):
             self.assertEqual(code, 400)
             load.assert_not_called()
         self.engine = self.svc.engine = MockEngine(self.tok, "Markdown is not JSON", max_context=16384)
+        # validate-and-retry (the engine has no grammar decoder): an answer that fails is generated again, twice by
+        # default, and "strata_structured_retries": 0 keeps it to the one attempt
         with mock.patch.object(self.engine, "generate", wraps=self.engine.generate) as generate:
             self.assertEqual(self.chat()[0], 502)
+            self.assertEqual(generate.call_count, 3)
+        with mock.patch.object(self.engine, "generate", wraps=self.engine.generate) as generate:
+            self.assertEqual(self.chat(strata_structured_retries=0)[0], 502)
             self.assertEqual(generate.call_count, 1)
+
+    def test_a_rejected_answer_is_generated_again_with_the_error(self):
+        """validate-and-retry: the first answer is not JSON, the second is - the client gets only the valid one,
+        streamed or not, and the last chunk says it took two attempts and was not constrained in generation."""
+        fmt = {"type": "json_object"}
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                self.engine = self.svc.engine = MockEngine(self.tok, ["Sure! Here is the plan.", '{"answer":4}'],
+                                                           max_context=16384)
+                code, reply = self.chat(response_format=fmt, stream=stream)
+                self.assertEqual(code, 200)
+                if stream:
+                    chunks = [json.loads(x[6:]) for x in reply.splitlines() if x.startswith("data: {")]
+                    content = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks)
+                    self.assertNotIn("Sure!", content)
+                    self.assertEqual(json.loads(content), {"answer": 4})
+                    self.assertEqual(chunks[-1]["strata_structured"], {"attempts": 2, "constrained": False})
+                else:
+                    self.assertEqual(json.loads(reply["choices"][0]["message"]["content"]), {"answer": 4})
+                prompt = self.tok.decode(self.engine.last_prompt)    # the second attempt saw the first and why
+                self.assertIn("Sure! Here is the plan.", prompt)
+                self.assertIn("Your answer was rejected", prompt)
+        self.assertEqual(self.chat(response_format=fmt, strata_structured_retries=9)[0], 400)
 
     @unittest.skipUnless(HAVE_JSONSCHEMA, "jsonschema is not installed")
     def test_invalid_schema_is_400_and_local_refs_work(self):

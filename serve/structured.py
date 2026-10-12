@@ -1,7 +1,9 @@
 """JSON response formats at the HTTP boundary: prompt once, validate before delivery.
 
-The native engine has no grammar decoder. Failed generations are errors, never
-silently retried or returned as successful structured output.
+The native engine has no grammar decoder (nothing constrains the sampling to the schema), so the server validates:
+an answer that fails is generated again with the error fed back (server.structured_chunks, 2 retries by default,
+"strata_structured_retries" per request, "structured_retries" in the config), and one that still fails is an error,
+never returned as successful structured output.  The final chunk says {"attempts": n, "constrained": false}.
 
 `jsonschema` is optional (no new hard dependency of the server): json_object needs only the standard library, and
 json_schema is checked against its schema when the package is installed - without it, only that the answer is one
