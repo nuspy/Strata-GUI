@@ -911,6 +911,8 @@ def check_files(cfg: dict) -> dict:
     cwd = Path(cfg.get("cwd") or ROOT)
     get = lambda flag: (str(cwd / a[a.index(flag) + 1]) if flag in a[:-1] else None)   # noqa: E731
     out = {}
+    if cfg.get("exe"):
+        out["motore"] = str(cwd / cfg["exe"])
     pack = get("--pack")
     if pack:
         out["pack: index.txt"] = str(Path(pack) / "index.txt")

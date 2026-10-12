@@ -1,10 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    Avvia Strata con il modello OrcaRouter Qwen3.8-Flash-Next-Uncensored IQ3_XXS (porta 7232).
+    Avvia un server Strata (porta 7232 se non si sceglie altro) con il modello scelto.
 
 .DESCRIPTION
+    Il modello: --model > quello del profilo indicato con --config > il modello predefinito per il server (scelto nel
+    Loader: "Usa come modello predefinito per il server") > quello della configurazione di base
+    (strata-orca-iq3_xxs.json, se esiste). Senza nessuno dei quattro si ferma e dice come sceglierlo.
     Prima controlla tutto (file, porta, RAM fisica, memoria impegnabile, VRAM), poi avvia il server
-    (python -m serve.server --engine strata --config strata-orca-iq3_xxs.json --lazy) a priorita' Normale.
+    (python -m serve.server --engine strata --config <configurazione del profilo> --lazy) a priorita' Normale.
     Appena il server web risponde (pochi secondi) apre la chat su http://127.0.0.1:7232 e intanto fa caricare
     il modello (POST /load): le domande scritte nella chat aspettano che il caricamento finisca.
 
@@ -38,6 +41,17 @@
 .PARAMETER SenzaBrowser
     Non apre il browser (l'app di Windows e gli agenti: "Avvia solo server" = -Sfondo -SenzaBrowser).
 
+.PARAMETER Model
+    Il modello da servire (anche --model): lo shard 1 di un GGUF (o un suo shard qualsiasi) oppure il nome di un
+    modello della cartella dei modelli. Vince sul modello del profilo e su quello predefinito. Un modello "da
+    preparare" si ferma con le istruzioni (oppure -Prepara); uno non compatibile viene rifiutato con il motivo.
+
+.PARAMETER Prepara
+    Se il modello e' "da preparare", lo prepara qui (pack e bozza MTP, con il log) e poi avvia.
+
+.PARAMETER VramLibera
+    La VRAM da lasciare libera in GB (anche --vram-libera N): vince su quella del profilo (--vram-reserve-mib).
+
 .PARAMETER VerificaJob
     Diagnostica: invece di Strata avvia un processo finto innocuo (python che dorme, con un figlio) legato
     alla finestra nello stesso modo, per verificare che chiudendo la finestra muoia tutto. Nessun controllo
@@ -61,6 +75,9 @@ param(
     [string]$Config,
     [int]$Port = 0,
     [switch]$SenzaBrowser,
+    [string]$Model,
+    [switch]$Prepara,
+    [double]$VramLibera = 0,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto
 )
 
@@ -85,10 +102,17 @@ for ($i = 0; $i -lt $altri.Count; $i++) {
     $x = [string]$altri[$i]
     if ($x -match '^--?config=(.*)$') { $Config = $Matches[1] }
     elseif ($x -match '^--?port=(.*)$') { $Port = [int]$Matches[1] }
-    elseif ($x -match '^--?(config|port)$' -and $i + 1 -lt $altri.Count) {
-        if ($Matches[1] -eq 'config') { $Config = [string]$altri[$i + 1] } else { $Port = [int]$altri[$i + 1] }
+    elseif ($x -match '^--?model=(.*)$') { $Model = $Matches[1] }
+    elseif ($x -match '^--?vram-(libera|free)=(.*)$') { $VramLibera = [double]$Matches[2] }
+    elseif ($x -match '^--?(config|port|model|vram-libera|vram-free)$' -and $i + 1 -lt $altri.Count) {
+        switch ($Matches[1]) {
+            'config' { $Config = [string]$altri[$i + 1] }
+            'port'   { $Port = [int]$altri[$i + 1] }
+            'model'  { $Model = [string]$altri[$i + 1] }
+            default  { $VramLibera = [double]$altri[$i + 1] }
+        }
         $i++
-    } else { Write-Host "  [X]   argomento sconosciuto: $x (si usano -Config/--config, -Port/--port, -Sfondo, -Prova)" -ForegroundColor Red; exit 1 }
+    } else { Write-Host "  [X]   argomento sconosciuto: $x (si usano -Config/--config, -Port/--port, -Model/--model, -VramLibera/--vram-libera, -Sfondo, -Prova, -Prepara)" -ForegroundColor Red; exit 1 }
 }
 if ($PSBoundParameters.ContainsKey('Port') -or $Port -ne 0) {
     if ($Port -lt 1 -or $Port -gt 65535) { Write-Host "  [X]   porta non valida: $Port (da 1 a 65535)" -ForegroundColor Red; exit 1 }
@@ -271,50 +295,35 @@ if ($VerificaJob) {
 }
 
 # ------------------------------------------------------------------ 1. file
+function Leggi-Config([string]$percorso) {
+    # la configurazione di esecuzione: porta, cartella, log del motore
+    try { $c = Get-Content -LiteralPath $percorso -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { Errore "la configurazione $percorso non e' JSON valido: $($_.Exception.Message)"; Esci 1 }
+    $script:cfg = $c
+    $script:Cwd = $Root
+    if ($c.PSObject.Properties['cwd'] -and $c.cwd) { $script:Cwd = Percorso-Assoluto ([string]$c.cwd) $Root }
+    $script:EngineLog = $null
+    if ($c.PSObject.Properties['log'] -and $c.log) { $script:EngineLog = Percorso-Assoluto ([string]$c.log) $script:Cwd }
+}
+
 Scrivi ''
-Scrivi '=== Strata - OrcaRouter Qwen3.8-Flash-Next-Uncensored IQ3_XXS ===' 'Cyan'
+Scrivi '=== Strata ===' 'Cyan'
 if ($Prova) { Scrivi '    (prova: solo controlli, non si avvia niente)' 'Cyan' }
 Scrivi ''
-Scrivi '1. File necessari'
-$mancano = 0
-if (-not (Test-Path -LiteralPath $ConfigPath)) {
-    Errore "manca la configurazione $ConfigPath (vedi docs/ORCA.md, sezione Windows)"
-    Esci 1
-}
-try { $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json }
-catch { Errore "la configurazione non e' JSON valido: $($_.Exception.Message)"; Esci 1 }
-$Porta = 7232
-if ($cfg.PSObject.Properties['port'] -and $cfg.port) { $Porta = [int]$cfg.port }
+Scrivi '1. Python e configurazione di base'
+if (-not (Test-Path -LiteralPath $VenvPython)) { Errore "manca il Python della venv: $VenvPython (SETUP.bat)"; Esci 1 }
+Ok 'Python della venv'
+$cfg = $null
 $Cwd = $Root
-if ($cfg.PSObject.Properties['cwd'] -and $cfg.cwd) { $Cwd = Percorso-Assoluto ([string]$cfg.cwd) $Root }
-$argsMotore = @($cfg.args)
 $EngineLog = $null
-if ($cfg.PSObject.Properties['log'] -and $cfg.log) { $EngineLog = Percorso-Assoluto ([string]$cfg.log) $Cwd }
-$pack = Percorso-Assoluto (Arg-Valore $argsMotore '--pack') $Cwd
-$mtp  = Percorso-Assoluto (Arg-Valore $argsMotore '--mtp') $Cwd
-$controlli = [ordered]@{
-    'Python della venv'      = $VenvPython
-    'motore (strata.exe)'    = (Percorso-Assoluto ([string]$cfg.exe) $Cwd)
-    'pack: index.txt'        = (Join-Path $pack 'index.txt')
-    'pack: native_experts'   = (Join-Path $pack 'native_experts.txt')
-    'tokenizer'              = (Join-Path (Percorso-Assoluto ([string]$cfg.tokenizer) $Cwd) 'vocab.json')
-    'modello, shard 1'       = (Percorso-Assoluto (Arg-Valore $argsMotore '--native') $Cwd)
-    'tabella PLE (shard 1)'  = (Percorso-Assoluto (Arg-Valore $argsMotore '--ple-gguf') $Cwd)
-    'profilo esperti'        = (Percorso-Assoluto (Arg-Valore $argsMotore '--expert-profile') $Cwd)
+$Porta = 7232
+if (Test-Path -LiteralPath $ConfigPath) {
+    Leggi-Config $ConfigPath
+    if ($cfg.PSObject.Properties['port'] -and $cfg.port) { $Porta = [int]$cfg.port }
+    Ok "configurazione di base: $(Split-Path $ConfigPath -Leaf)"
+} else {
+    Scrivi "  nessuna configurazione di base ($(Split-Path $ConfigPath -Leaf)): la scrivo dal modello scelto" 'DarkGray'
 }
-$shard1 = $controlli['modello, shard 1']
-if ($shard1) { $controlli['modello, shard 2'] = $shard1 -replace '00001-of-00002', '00002-of-00002' }
-if ($mtp) {
-    $controlli['bozza MTP: experts.bin']    = (Join-Path $mtp 'experts.bin')
-    $controlli['bozza MTP: dense.bin']      = (Join-Path $mtp 'dense.bin')
-    $controlli['bozza MTP: draft_vocab.bin'] = (Join-Path $mtp 'draft_vocab.bin')
-}
-foreach ($k in $controlli.Keys) {
-    $f = $controlli[$k]
-    if ($f -and (Test-Path -LiteralPath $f)) { Ok "$k" }
-    else { Errore "$k mancante: $f"; $mancano++ }
-}
-if ($mancano -gt 0) { Errore "mancano $mancano file: non avvio."; Esci 1 }
 
 # ------------------------------------------------------------------ 2. gia' in esecuzione?
 function Loader-Cli([string[]]$parametri) {
@@ -349,6 +358,17 @@ if ($servers.Count -gt 0) {
         Ok ("Strata e' gia' attivo: {0}  -  profilo {1}  -  modello {2} ({3}){4}" -f $s.url, $prof, $s.model, $stato,
             $(if ($s.pid) { "  -  PID $($s.pid)" } else { '' }))
     }
+    if ($Model) {
+        Push-Location $Root
+        try { $trovato = Loader-Cli @('models', '--find', $Model, '--base', $ConfigPath) } finally { Pop-Location }
+        $chiesti = if ($trovato.json -and $trovato.json.model) { @($trovato.json.served_names) } else { @($Model) }
+        if (-not ($servers | Where-Object { $chiesti -icontains [string]$_.model })) {
+            $testo = ("hai chiesto il modello '{0}', ma il server attivo usa '{1}': non ne carico un altro. Per cambiarlo: " +
+                      "Ferma-Strata.ps1 --port {2} e poi di nuovo questo comando (o 'Cambia modello' in StrataPannello.exe).") -f `
+                     $Model, $servers[0].model, $servers[0].port
+            Avviso $testo
+        }
+    }
     Scrivi '  Non ne avvio un altro: mi collego a quello attivo (per fermarlo: Ferma-Strata.ps1 --port N).' 'Cyan'
     if (-not $Prova -and -not $Sfondo) { Apri-Browser $servers[0].url }
     Esci 0
@@ -361,13 +381,37 @@ Scrivi '3. Profilo di carico e memoria (gli stessi controlli del Loader: il 15% 
 $parametri = @('resolve', '--base', $ConfigPath)
 if ($Config) { $parametri += @('--profile', $Config) }
 if ($Port) { $parametri += @('--port', [string]$Port) }
+if ($Model) { $parametri += @('--model', $Model) }
+if ($VramLibera -gt 0) { $parametri += @('--vram-reserve-mib', [string][int]([math]::Round($VramLibera * 1024))) }
 if ($Prova) { $parametri += '--check-only' }
 Push-Location $Root
 try { $ris = Loader-Cli $parametri } finally { Pop-Location }
 $j = $ris.json
 if (-not $j) { Errore "il controllo del profilo non ha risposto (codice $($ris.codice))"; Esci 1 }
-if ($ris.codice -eq 1 -or $ris.codice -eq 3) { Errore ([string]$j.error_it); Esci 1 }
-Scrivi ("  profilo: {0}  -  porta {1}  -  {2}" -f $j.profile, $j.port, $j.summary_it)
+if ($ris.codice -eq 4) {
+    # il modello e' compatibile ma non ancora preparato: -Prepara lo prepara qui (pack e bozza MTP)
+    if (-not $Prepara -or $Prova) { Errore ([string]$j.error_it); Esci 1 }
+    Scrivi "  preparo il modello: $($j.model_file)" 'Cyan'
+    Push-Location $Root
+    try { & $VenvPython -m serve.loader_cli prepare --model ([string]$j.model_file) | ForEach-Object { Scrivi $_ 'DarkGray' } }
+    finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { Errore 'la preparazione non e'' riuscita (log sopra).'; Esci 1 }
+    Ok 'modello preparato'
+    Push-Location $Root
+    try { $ris = Loader-Cli $parametri } finally { Pop-Location }
+    $j = $ris.json
+    if (-not $j) { Errore "il controllo del profilo non ha risposto (codice $($ris.codice))"; Esci 1 }
+}
+if ($ris.codice -eq 1 -or $ris.codice -eq 3 -or $ris.codice -eq 4) { Errore ([string]$j.error_it); Esci 1 }
+$fonte = @{ '--model' = '--model'; 'profile' = 'dal profilo'; 'default' = 'modello predefinito per il server'; 'base' = 'dalla configurazione di base' }[[string]$j.model_source]
+Scrivi ("  modello: {0}  ({1})" -f $j.model_label, $fonte)
+Scrivi ("  profilo: {0}  -  porta {1}  -  VRAM libera {2:N1} GB  -  {3}" -f $j.profile, $j.port, ([double]$j.vram_reserve_mib / 1024), $j.summary_it)
+$mancano = 0
+foreach ($k in $j.files.PSObject.Properties) {
+    if ($k.Value -and (Test-Path -LiteralPath ([string]$k.Value))) { Ok "$($k.Name)" }
+    else { Errore "$($k.Name) mancante: $($k.Value)"; $mancano++ }
+}
+if ($mancano -gt 0) { Errore "mancano $mancano file: non avvio."; Esci 1 }
 foreach ($w in @($j.warnings_it)) { if ($w) { Avviso $w } }
 $memOk = $true
 $vramOk = $true
@@ -381,9 +425,7 @@ $PidFile = [string]$j.pid_file
 $url = "http://127.0.0.1:$Porta/"
 if ($j.PSObject.Properties['config'] -and $j.config) {
     $ConfigPath = [string]$j.config
-    try { $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
-    $EngineLog = $null
-    if ($cfg.PSObject.Properties['log'] -and $cfg.log) { $EngineLog = Percorso-Assoluto ([string]$cfg.log) $Cwd }
+    Leggi-Config $ConfigPath
 }
 $ascolta = Processo-In-Ascolto $Porta
 if ($ascolta) {
@@ -406,7 +448,7 @@ if (Test-Path -LiteralPath $PidFile) {
 # un motore ORFANO: il percorso completo del motore della configurazione (mai il nome: anche l'app di Windows e
 # altri programmi possono chiamarsi cosi') e nessun processo padre vivo; il motore di un server vivo non conta qui
 $percorsiMotore = @()
-$exeMotore = Percorso-Assoluto ([string]$cfg.exe) $Cwd
+$exeMotore = [string]$j.exe
 if ($exeMotore) { $percorsiMotore = @($exeMotore, (Join-Path (Split-Path $exeMotore -Parent) 'strata-vision.exe')) }
 $orfani = @(Get-CimInstance Win32_Process |
             Where-Object { $_.ExecutablePath -and ($percorsiMotore -icontains $_.ExecutablePath) -and
@@ -462,7 +504,7 @@ $null = $p.Handle                    # tenere l'handle: senza, .NET non sa dare 
 try { $p.PriorityClass = 'Normal' } catch { }
 $avvio = [string]$p.StartTime.ToUniversalTime().Ticks       # con il PID riconosce il processo (i PID si riusano)
 (@{ pid = $p.Id; avvio = $avvio; porta = $Porta; modo = $(if ($Sfondo) { 'sfondo' } else { 'finestra' });
-   profilo = $ProfiloNome; modello = [string]$cfg.model_name } |
+   profilo = $ProfiloNome; modello = [string]$j.model } |
     ConvertTo-Json -Compress) | Set-Content -LiteralPath $PidFile -Encoding ASCII
 Ok "server avviato (PID $($p.Id))"
 

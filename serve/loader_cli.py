@@ -233,6 +233,7 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
            "model_source": source, "vram_reserve_mib": v["vram_reserve_mib"],
            "model": new.get("model_name"), "model_file": L.native_model(new),
            "model_label": model_label(L.native_model(new)), "files": M.check_files(new),
+           "exe": str(Path(new.get("cwd") or ROOT) / new["exe"]) if new.get("exe") else None,
            "pid_file": str(pid_file(v["port"])),
            "problems": [x["en"] for x in p["problems"]], "problems_it": [x["it"] for x in p["problems"]],
            "warnings_it": [x["it"] for x in p["warnings"]],
@@ -339,8 +340,10 @@ def main(argv=None) -> int:
         if a.find is not None:
             mid = M.resolve_model_arg(a.find)
             rec = M.find(mid) if mid else None
-            print(json.dumps({"found": bool(rec), "model": {k: rec.get(k) for k in keep} if rec else None},
-                             ensure_ascii=False))
+            names = ([rec["slug"]] + ([cfg["model_name"]] if cfg and cfg.get("model_name") and
+                                      L.same_path(rec["id"], L.native_model(cfg)) else [])) if rec else []
+            print(json.dumps({"found": bool(rec), "model": {k: rec.get(k) for k in keep} if rec else None,
+                              "served_names": names}, ensure_ascii=False))
             return 0 if rec else 1
         print(json.dumps({**{k: lst.get(k) for k in ("dir", "dir_set", "dir_ok", "dir_error", "suggestions", "counts")},
                           "models": [{k: r.get(k) for k in keep} for r in lst["models"]]}, ensure_ascii=False))
