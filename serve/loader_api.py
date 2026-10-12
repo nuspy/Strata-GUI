@@ -65,6 +65,9 @@ def snapshot(svc, cfg: dict, prof: dict) -> dict:
             hw = {}
     free = svc.free_vram_mib()
     total = hw.get("gpu_mem_total")
+    if os.environ.get("STRATA_FAKE_OK") == "1":           # STRATA_FAKE_* (serve/hardware.py): another PC's card
+        free, total_mib = L.nvml_vram(int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0)
+        total = total_mib * L.MIB if total_mib else None
     loaded = svc.loaded() and getattr(svc.engine, "proc", None) is not None
     info = dict(getattr(svc.engine, "info", {}) or {})
     snap = {"vram_total_mib": round(total / L.MIB) if total else None, "vram_free_mib": free,

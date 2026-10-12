@@ -478,6 +478,10 @@ def model_profile(log_path: str | None = None, info: dict | None = None) -> dict
 # ------------------------------------------------------------------------------------------------ this PC's memory
 def memory_status() -> dict:
     """Physical RAM and the commit (RAM + page file), in bytes: total_phys, avail_phys, commit_limit, commit_avail."""
+    from serve import hardware   # noqa: PLC0415
+    fake = hardware.fake_memory()                     # STRATA_FAKE_SYSTEM (tests, demos): another PC
+    if fake is not None:
+        return fake
     if os.name == "nt":
         class MEMORYSTATUSEX(ctypes.Structure):
             _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
@@ -501,6 +505,11 @@ def memory_status() -> dict:
 
 def nvml_vram(index: int = 0) -> tuple[int | None, int | None]:
     """(free, total) MiB of the GPU from NVML, (None, None) when it cannot be read."""
+    from serve import hardware   # noqa: PLC0415
+    fake = hardware.fake("STRATA_FAKE_GPU")
+    if fake is not None:                              # STRATA_FAKE_GPU (tests, demos): another card, or none
+        g = (hardware._fake_gpus(fake) or [])[index:index + 1]
+        return (g[0]["vram_free_mib"], g[0]["vram_total_mib"]) if g else (None, None)
     try:
         from serve.telemetry import _Nvml
         nv = _Nvml(index)
@@ -517,6 +526,11 @@ def nvml_vram(index: int = 0) -> tuple[int | None, int | None]:
 def nvml_processes(index: int = 0, skip=()) -> list[dict] | None:
     """The processes using the GPU (NVML compute and graphics lists): pid, name, MiB (None where the driver does not
     say, as on Windows' WDDM); None when NVML cannot be read (no NVIDIA driver, another GPU)."""
+    from serve import hardware   # noqa: PLC0415
+    fake = hardware.fake("STRATA_FAKE_GPU")
+    if fake is not None:
+        g = (hardware._fake_gpus(fake) or [])[index:index + 1]
+        return [p for p in g[0]["processes"] if p.get("pid") not in skip] if g else None
     try:
         from serve.telemetry import _Nvml
         nv = _Nvml(index)
