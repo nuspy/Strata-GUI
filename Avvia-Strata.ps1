@@ -501,7 +501,7 @@ if ($Modo -eq 'gui') {
 
 # ------------------------------------------------------------------ 3. profilo di carico e memoria
 Scrivi ''
-Scrivi '3. Profilo di carico e memoria (gli stessi controlli del Loader: il 15% della RAM e del limite di commit resta libero, il file di paging non cresce)'
+Scrivi '3. Profilo di carico e memoria (gli stessi controlli del Loader: resta libera la quota di RAM e di commit scelta, il 15% se non e'' stata cambiata; il file di paging non cresce)'
 $parametri = @('resolve', '--base', $ConfigPath)
 if ($Config) { $parametri += @('--profile', $Config) }
 if ($Port) { $parametri += @('--port', [string]$Port) }
@@ -530,6 +530,7 @@ if ($ris.codice -eq 1 -or $ris.codice -eq 3 -or $ris.codice -eq 4) { Errore ([st
 $fonte = @{ '--model' = '--model'; 'profile' = 'dal profilo'; 'default' = 'modello predefinito per il server'; 'base' = 'dalla configurazione di base' }[[string]$j.model_source]
 Scrivi ("  modello: {0}  ({1})" -f $j.model_label, $fonte)
 Scrivi ("  profilo: {0}  -  porta {1}  -  VRAM libera {2:N1} GB  -  {3}" -f $j.profile, $j.port, ([double]$j.vram_reserve_mib / 1024), $j.summary_it)
+if ($j.PSObject.Properties['free_share'] -and $j.free_share) { Scrivi ("  RAM e commit lasciati liberi: {0:N0}%" -f ([double]$j.free_share * 100)) }
 $mancano = 0
 foreach ($k in $j.files.PSObject.Properties) {
     if ($k.Value -and (Test-Path -LiteralPath ([string]$k.Value))) { Ok "$($k.Name)" }

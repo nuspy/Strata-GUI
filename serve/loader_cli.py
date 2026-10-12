@@ -6,8 +6,8 @@ app (desktop/StrataApp).  Every command prints one JSON object on stdout (Italia
       PC) and the default one
   resolve --base CFG [--profile NAME] [--port N] [--model SHARD1|NAME] [--vram-reserve-mib N] [--check-only]
       the run config of a profile (the default one without --profile; --port overrides the profile's port, --model
-      its model): checked like the Loader page (the form, the model ready, then VRAM / RAM / commit with 15% of the
-      RAM and of the commit limit kept free) and written next to the base config as <base>.run-<port>.json; "files"
+      its model): checked like the Loader page (the form, the model ready, then VRAM / RAM / commit with the per-user
+      share of the RAM and of the commit limit kept free, 15% unless the wizard changed it) and written next to the base config as <base>.run-<port>.json; "files"
       lists what it needs on the disk.  Exit 0 fine, 1 unknown profile (the names are listed), 2 does not fit (why),
       3 invalid values, no model, an incompatible model or the base config, 4 a model to prepare (how is said)
   models [--base CFG] [--rescan]
@@ -267,6 +267,7 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
            "model_label": model_label(L.native_model(new)), "files": M.check_files(new),
            "exe": str(Path(new.get("cwd") or ROOT) / new["exe"]) if new.get("exe") else None,
            "pid_file": str(pid_file(v["port"])),
+           "free_share": L.free_share(),
            "problems": [x["en"] for x in p["problems"]], "problems_it": [x["it"] for x in p["problems"]],
            "warnings_it": [x["it"] for x in p["warnings"]],
            "summary_it": (f"VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} esperti), "
