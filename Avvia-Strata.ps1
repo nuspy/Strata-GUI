@@ -1,45 +1,61 @@
 ﻿<#
 .SYNOPSIS
-    Avvia un server Strata (porta 7232 se non si sceglie altro) con il modello scelto.
+    Avvia Strata: di norma apre l'app (StrataPannello.exe); con -browser apre la chat nel browser; con -server
+    avvia solo il server (agenti).
 
 .DESCRIPTION
+    Tre modi, con gli stessi nomi di Avvia-Basalt.ps1 (ogni opzione vale con uno o due trattini, maiuscole o
+    minuscole come capita: -gui, --gui, -GUI):
+
+      -gui      (predefinito, anche senza opzioni) apre l'app StrataPannello.exe, l'interfaccia principale, passandole
+                --config / --model / --port / --vram-libera. L'app avvia il server web senza modello e mostra il
+                Loader: si sceglie e si carica da li'. Il browser NON si apre, ma l'indirizzo resta disponibile e
+                viene scritto qui. Se l'app non e' compilata lo dice (pwsh -File desktop\build.ps1) e ripiega su
+                -browser. Se un server e' gia' acceso l'app chiede "Collegati / Cambia modello".
+      -browser  il server resta legato a QUESTA finestra (chiuderla o Ctrl+C ferma server e motore), il modello si
+                carica subito e la chat si apre nel browser; nessuna app. Se un server e' gia' acceso apre il
+                browser su quello.
+      -server   solo il server, staccato dalla finestra (nascosto: PID in logs\strata-orca*.pid, output in logs\),
+                niente app ne' browser. Ritorna quando il modello e' carico; si ferma con Ferma-Strata.ps1. Per gli
+                agenti. Se un server e' gia' acceso dice quale ed esce con 0.
+
     Il modello: --model > quello del profilo indicato con --config > il modello predefinito per il server (scelto nel
     Loader: "Usa come modello predefinito per il server") > quello della configurazione di base
     (strata-orca-iq3_xxs.json, se esiste). Senza nessuno dei quattro si ferma e dice come sceglierlo.
     Prima controlla tutto (file, porta, RAM fisica, memoria impegnabile, VRAM), poi avvia il server
-    (python -m serve.server --engine strata --config <configurazione del profilo> --lazy) a priorita' Normale.
-    Appena il server web risponde (pochi secondi) apre la chat su http://127.0.0.1:7232 e intanto fa caricare
-    il modello (POST /load): le domande scritte nella chat aspettano che il caricamento finisca.
+    (python -m serve.server --engine strata --config <configurazione del profilo> --lazy) a priorita' Normale e
+    fa caricare il modello (POST /load): le domande scritte nella chat aspettano che il caricamento finisca.
+    Il legame con la finestra e' un Job Object di Windows con "kill on job close": anche se PowerShell viene
+    chiuso di colpo, Windows termina tutto l'albero dei processi.
 
-    Modo normale (predefinito): il server resta legato a QUESTA finestra, come START-HERE.bat.
-    La finestra mostra il log dal vivo; chiuderla (X) o premere Ctrl+C ferma server e motore e libera la RAM.
-    Il legame e' un Job Object di Windows con "kill on job close": anche se PowerShell viene chiuso di colpo,
-    Windows termina tutto l'albero dei processi.
+    Non usa mai il file di paging: se la RAM fisica o la memoria impegnabile non bastano, non parte. La quota di
+    RAM e di commit da lasciare libera e' quella scelta nella configurazione guidata (15% se non la si e' fatta).
 
-    -Sfondo: il server parte staccato dalla finestra (nascosto), con PID in logs\strata-orca.pid e output in logs\.
-    Si ferma con Ferma-Strata.ps1 (che funziona anche nel modo normale).
+    Nomi vecchi, ancora accettati con un avviso: -Sfondo (= -server), -SenzaBrowser (server legato alla finestra
+    senza browser: oggi -server o -gui).
 
-    Non usa mai il file di paging: se la RAM fisica o la memoria impegnabile non bastano, non parte.
+.PARAMETER Gui
+    Apre l'app (predefinito).
+
+.PARAMETER Browser
+    Server legato alla finestra e chat nel browser, senza app.
+
+.PARAMETER Server
+    Solo il server, staccato dalla finestra; ritorna quando il modello e' carico (fermarlo con Ferma-Strata.ps1).
 
 .PARAMETER Prova
     Fa tutti i controlli e mostra cosa avvierebbe, senza avviare niente.
-
-.PARAMETER Sfondo
-    Avvia il server staccato dalla finestra (fermarlo poi con Ferma-Strata.ps1).
 
 .PARAMETER TimeoutMinuti
     Quanto aspettare che il server risponda (predefinito 10 minuti).
 
 .PARAMETER Config
     Il profilo di carico da usare (il nome scritto nel Loader della pagina web o dell'app; anche --config "nome").
-    Senza: il profilo predefinito scelto nel Loader ("Valori sicuri" finche' non se ne sceglie un altro).
-    Un nome sconosciuto elenca i profili disponibili ed esce con 1.
+    Senza: il profilo predefinito scelto nel Loader ("Machine Default" dopo la configurazione guidata, altrimenti
+    "Valori sicuri"). Un nome sconosciuto elenca i profili disponibili ed esce con 1.
 
 .PARAMETER Port
     La porta del server (1-65535; anche --port N): vince su quella del profilo.
-
-.PARAMETER SenzaBrowser
-    Non apre il browser (l'app di Windows e gli agenti: "Avvia solo server" = -Sfondo -SenzaBrowser).
 
 .PARAMETER Model
     Il modello da servire (anche --model): lo shard 1 di un GGUF (o un suo shard qualsiasi) oppure il nome di un
@@ -58,26 +74,36 @@
     di memoria, nessun modello caricato.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\Avvia-Strata.ps1 -Prova
+    pwsh -File .\Avvia-Strata.ps1
+
+    Apre l'app con il profilo predefinito.
 
 .EXAMPLE
-    pwsh -File .\Avvia-Strata.ps1 --config "Contesto corto" --port 7300 -Sfondo -SenzaBrowser
+    pwsh -File .\Avvia-Strata.ps1 -prova -server
 
-    Se un server Strata di questa cartella e' gia' attivo (su qualunque porta) non ne avvia un altro: dice indirizzo,
-    profilo e modello ed esce con 0.  Agenti: docs/WINDOWS_APP.md.
+.EXAMPLE
+    pwsh -File .\Avvia-Strata.ps1 --config "Contesto corto" --port 7300 --server
+
+    Agenti: docs/WINDOWS_APP.md.
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
+    [switch]$Gui,
+    [switch]$Browser,
+    [switch]$Server,
     [switch]$Prova,
-    [switch]$Sfondo,
-    [int]$TimeoutMinuti = 10,
-    [switch]$VerificaJob,
     [string]$Config,
     [int]$Port = 0,
-    [switch]$SenzaBrowser,
     [string]$Model,
-    [switch]$Prepara,
     [double]$VramLibera = 0,
+    [switch]$Prepara,
+    [int]$TimeoutMinuti = 10,
+    [switch]$VerificaJob,
+    # interno: l'app avvia cosi' il server web (legato all'app, nessuna interfaccia, modello non caricato)
+    [Parameter(DontShow)][switch]$PerApp,
+    # nomi vecchi
+    [Parameter(DontShow)][switch]$Sfondo,
+    [Parameter(DontShow)][switch]$SenzaBrowser,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto
 )
 
@@ -91,32 +117,60 @@ $VenvPython  = Join-Path $Root '.venv\Scripts\python.exe'
 $LogDir      = Join-Path $Root 'logs'
 $PidFile     = Join-Path $LogDir 'strata-orca.pid'
 $GgufPy      = Join-Path $Root 'build-sm120\_deps\strata_llamacpp-src\gguf-py'
-$ArenaGiBDefault = 49.8      # docs/ORCA.md: l'arena degli esperti; si legge dal pack quando c'e'
-$BufferGiB       = 6.0       # buffer del motore, bozza MTP e runtime oltre all'arena
-$QuotaLiberaRam  = 0.15      # 15% della RAM fisica resta sempre libera
-$VramMinGiB      = 6.0
+# l'app di Windows (desktop\build.ps1); STRATA_APP_EXE la sostituisce (prove)
+$AppExe      = if ($env:STRATA_APP_EXE) { $env:STRATA_APP_EXE } else { Join-Path $Root 'desktop\dist\StrataPannello\StrataPannello.exe' }
 
-# --config / --port anche nelle forme --config=nome, --port=N (PowerShell lega da solo "--config nome")
+# Ogni opzione anche con due trattini e nelle forme --nome=valore (PowerShell lega da solo "-config nome"; "--config"
+# arriva qui come testo). Maiuscole e minuscole non contano.
 $altri = @($Resto | Where-Object { $_ })
+$interruttori = @{ 'gui' = 'Gui'; 'browser' = 'Browser'; 'server' = 'Server'; 'prova' = 'Prova'; 'prepara' = 'Prepara';
+                   'verifica-job' = 'VerificaJob'; 'verificajob' = 'VerificaJob'; 'per-app' = 'PerApp'; 'perapp' = 'PerApp';
+                   'sfondo' = 'Sfondo'; 'senza-browser' = 'SenzaBrowser'; 'senzabrowser' = 'SenzaBrowser' }
 for ($i = 0; $i -lt $altri.Count; $i++) {
     $x = [string]$altri[$i]
-    if ($x -match '^--?config=(.*)$') { $Config = $Matches[1] }
-    elseif ($x -match '^--?port=(.*)$') { $Port = [int]$Matches[1] }
-    elseif ($x -match '^--?model=(.*)$') { $Model = $Matches[1] }
-    elseif ($x -match '^--?vram-(libera|free)=(.*)$') { $VramLibera = [double]$Matches[2] }
-    elseif ($x -match '^--?(config|port|model|vram-libera|vram-free)$' -and $i + 1 -lt $altri.Count) {
-        switch ($Matches[1]) {
-            'config' { $Config = [string]$altri[$i + 1] }
-            'port'   { $Port = [int]$altri[$i + 1] }
-            'model'  { $Model = [string]$altri[$i + 1] }
-            default  { $VramLibera = [double]$altri[$i + 1] }
+    if ($x -match '^--?([a-z-]+)=(.*)$' -and $Matches[1].ToLowerInvariant() -in @('config', 'port', 'model', 'vram-libera', 'vram-free', 'vramlibera', 'timeout-minuti', 'timeoutminuti')) {
+        $nome = $Matches[1].ToLowerInvariant(); $valore = $Matches[2]
+    } elseif ($x -match '^--?(config|port|model|vram-libera|vram-free|vramlibera|timeout-minuti|timeoutminuti)$' -and $i + 1 -lt $altri.Count) {
+        $nome = $Matches[1].ToLowerInvariant(); $valore = [string]$altri[$i + 1]; $i++
+    } elseif ($x -match '^--?([a-z-]+)$' -and $interruttori.ContainsKey($Matches[1].ToLowerInvariant())) {
+        Set-Variable -Name $interruttori[$Matches[1].ToLowerInvariant()] -Value ([switch]$true)
+        continue
+    } else {
+        Write-Host "  [X]   argomento sconosciuto: $x (si usano -gui, -browser, -server, -prova, -prepara, --config ""profilo"", --model ""modello"", --port N, --vram-libera GB)" -ForegroundColor Red
+        exit 1
+    }
+    try {
+        switch -Regex ($nome) {
+            '^config$'          { $Config = $valore }
+            '^port$'            { $Port = [int]$valore }
+            '^model$'           { $Model = $valore }
+            '^vram'             { $VramLibera = [double]::Parse($valore.Replace(',', '.'), [Globalization.CultureInfo]::InvariantCulture) }
+            '^timeout'          { $TimeoutMinuti = [int]$valore }
         }
-        $i++
-    } else { Write-Host "  [X]   argomento sconosciuto: $x (si usano -Config/--config, -Port/--port, -Model/--model, -VramLibera/--vram-libera, -Sfondo, -Prova, -Prepara)" -ForegroundColor Red; exit 1 }
+    } catch { Write-Host "  [X]   valore non valido per --${nome}: $valore" -ForegroundColor Red; exit 1 }
 }
 if ($PSBoundParameters.ContainsKey('Port') -or $Port -ne 0) {
     if ($Port -lt 1 -or $Port -gt 65535) { Write-Host "  [X]   porta non valida: $Port (da 1 a 65535)" -ForegroundColor Red; exit 1 }
 }
+
+# il modo: gui (predefinito), browser, server; perapp e' quello con cui l'app avvia il suo server
+$scelti = @(@('gui', $Gui), @('browser', $Browser), @('server', $Server), @('perapp', $PerApp) | Where-Object { $_[1] } | ForEach-Object { $_[0] })
+if ($scelti.Count -gt 1) { Write-Host "  [X]   scegli un solo modo: -gui, -browser oppure -server (dati: $($scelti -join ', '))" -ForegroundColor Red; exit 1 }
+$ApriBrowser = $true
+$Avvisi = @()
+if ($scelti.Count -eq 1) { $Modo = $scelti[0] }
+elseif ($Sfondo) {
+    $Modo = 'server'
+    $Avvisi += "-Sfondo e' un nome vecchio: ora si scrive -server (solo server, staccato dalla finestra)."
+} elseif ($SenzaBrowser) {
+    $Modo = 'browser'; $ApriBrowser = $false
+    $Avvisi += "-SenzaBrowser e' un nome vecchio: per il solo server usa -server, per l'app -gui (che non apre il browser)."
+} else { $Modo = 'gui' }
+if ($Modo -ne 'browser' -and ($Sfondo -or $SenzaBrowser) -and $scelti.Count -eq 1) {
+    $Avvisi += "-Sfondo / -SenzaBrowser sono nomi vecchi e qui non servono: vale -$Modo."
+}
+if ($Modo -in @('server', 'perapp')) { $ApriBrowser = $false }
+$Staccato = ($Modo -eq 'server')          # -server: il processo del server non e' legato a questa finestra
 
 # ------------------------------------------------------------------ utilita'
 function Scrivi([string]$testo, [string]$colore = 'Gray') { Write-Host $testo -ForegroundColor $colore }
@@ -202,6 +256,18 @@ namespace StrataWin {
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
     }
+    // -server: il server staccato non deve ereditare stdin/stdout/stderr di questo PowerShell, altrimenti chi lo ha
+    // lanciato leggendone l'output (un agente) aspetterebbe la fine del server invece di questo script
+    public static class Std {
+        [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
+        [DllImport("kernel32.dll")] static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
+        public static void Inherit(bool on) {
+            foreach (int n in new int[] { -10, -11, -12 }) {
+                IntPtr h = GetStdHandle(n);
+                if (h != IntPtr.Zero && h != new IntPtr(-1)) SetHandleInformation(h, 1, on ? 1u : 0u);   // HANDLE_FLAG_INHERIT
+            }
+        }
+    }
 }
 '@
 }
@@ -245,7 +311,7 @@ function Processo-In-Ascolto([int]$porta) {
 }
 
 function Apri-Browser([string]$url) {
-    if ($SenzaBrowser) { return }
+    if (-not $ApriBrowser) { return }
     try { Start-Process $url | Out-Null; Ok "browser aperto su $url" }
     catch { Avviso "non riesco ad aprire il browser: apri tu $url" }
 }
@@ -309,6 +375,17 @@ function Leggi-Config([string]$percorso) {
 Scrivi ''
 Scrivi '=== Strata ===' 'Cyan'
 if ($Prova) { Scrivi '    (prova: solo controlli, non si avvia niente)' 'Cyan' }
+$descrizioni = @{ 'gui' = "-gui: l'app StrataPannello.exe (il browser non si apre)";
+                  'browser' = "-browser: server legato a questa finestra, chat nel browser$(if (-not $ApriBrowser) { ' (senza aprirlo)' })";
+                  'server' = '-server: solo il server, staccato dalla finestra (agenti)';
+                  'perapp' = "per l'app: server web legato all'app, il modello si carica dal Loader" }
+Scrivi "    modo $($descrizioni[$Modo])" 'Cyan'
+foreach ($a in $Avvisi) { Scrivi "  [!]   $a" 'Yellow' }
+if ($Modo -eq 'gui' -and -not (Test-Path -LiteralPath $AppExe)) {
+    Scrivi "  [!]   l'app non e' compilata ($AppExe): la si compila con   pwsh -File desktop\build.ps1   (serve il .NET 8 SDK)." 'Yellow'
+    Scrivi '        Per ora apro la chat nel browser (-browser).' 'Yellow'
+    $Modo = 'browser'; $ApriBrowser = $true
+}
 Scrivi ''
 Scrivi '1. Python e configurazione di base'
 if (-not (Test-Path -LiteralPath $VenvPython)) { Errore "manca il Python della venv: $VenvPython (SETUP.bat)"; Esci 1 }
@@ -369,11 +446,58 @@ if ($servers.Count -gt 0) {
             Avviso $testo
         }
     }
-    Scrivi '  Non ne avvio un altro: mi collego a quello attivo (per fermarlo: Ferma-Strata.ps1 --port N).' 'Cyan'
-    if (-not $Prova -and -not $Sfondo) { Apri-Browser $servers[0].url }
+    if ($Modo -eq 'gui') {
+        Scrivi "  Non ne avvio un altro: l'app chiede se collegarsi a quello attivo o cambiare modello." 'Cyan'
+    } else {
+        Scrivi '  Non ne avvio un altro: mi collego a quello attivo (per fermarlo: Ferma-Strata.ps1 --port N).' 'Cyan'
+        if (-not $Prova -and $Modo -eq 'browser') { Apri-Browser $servers[0].url }
+        Esci 0
+    }
+} else { Ok 'no' }
+
+# ------------------------------------------------------------------ -gui: l'app fa il resto
+if ($Modo -eq 'gui') {
+    # la porta che l'app usera': --port, altrimenti quella del profilo (scelto o predefinito), altrimenti 7232
+    $portaApp = $Port
+    if (-not $portaApp -and $servers.Count -gt 0) { $portaApp = [int]$servers[0].port }
+    if (-not $portaApp) {
+        Push-Location $Root
+        try { $elenco = Loader-Cli @('profiles', '--base', $ConfigPath) } finally { Pop-Location }
+        $voce = $null
+        if ($elenco.json) {
+            $voce = if ($Config) { @($elenco.json.items | Where-Object { [string]$_.name -ieq $Config.Trim() }) | Select-Object -First 1 }
+                    else { @($elenco.json.items | Where-Object { [string]$_.id -eq [string]$elenco.json.default }) | Select-Object -First 1 }
+        }
+        $portaApp = if ($voce -and $voce.port) { [int]$voce.port } else { 7232 }
+    }
+    $argApp = @()
+    if ($Config) { $argApp += @('--config', $Config) }
+    if ($Model) { $argApp += @('--model', $Model) }
+    if ($Port) { $argApp += @('--port', [string]$Port) }
+    if ($VramLibera -gt 0) { $argApp += @('--vram-libera', $VramLibera.ToString([Globalization.CultureInfo]::InvariantCulture)) }
+    $urlApp = "http://127.0.0.1:$portaApp/"
+    Scrivi ''
+    Scrivi "3. L'app"
+    Scrivi "  app:       $AppExe"
+    Scrivi "  argomenti: $(if ($argApp.Count) { ($argApp | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ' } else { '(nessuno: profilo e modello predefiniti)' })"
+    Scrivi "  indirizzo: $urlApp  (anche per il browser e per gli altri programmi; l'app non apre il browser)"
+    if ($Prova) {
+        Scrivi ''
+        Ok "prova finita: aprirei l'app con gli argomenti sopra."
+        Esci 0
+    }
+    $quoted = @($argApp | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+    $app = if ($quoted.Count) { Start-Process -FilePath $AppExe -ArgumentList $quoted -WorkingDirectory (Split-Path $AppExe -Parent) -PassThru }
+           else { Start-Process -FilePath $AppExe -WorkingDirectory (Split-Path $AppExe -Parent) -PassThru }
+    Ok "app aperta (PID $($app.Id)): scegli e carica il modello dal suo Loader"
+    # l'app avvia il server web in pochi secondi: l'indirizzo si scrive appena risponde
+    $inizio = Get-Date
+    while (((Get-Date) - $inizio).TotalSeconds -lt 90 -and -not $app.HasExited -and -not (Risponde $portaApp)) { Start-Sleep -Milliseconds 700 }
+    if (Risponde $portaApp) { Ok "server web attivo: $urlApp  (API: ${urlApp}v1)" }
+    elseif ($app.HasExited -and $app.ExitCode -eq 0) { Ok "l'app era gia' aperta: l'ho riportata in primo piano" }
+    else { Avviso "il server web non risponde ancora su $urlApp : guarda la finestra dell'app." }
     Esci 0
 }
-Ok 'no'
 
 # ------------------------------------------------------------------ 3. profilo di carico e memoria
 Scrivi ''
@@ -415,7 +539,10 @@ if ($mancano -gt 0) { Errore "mancano $mancano file: non avvio."; Esci 1 }
 foreach ($w in @($j.warnings_it)) { if ($w) { Avviso $w } }
 $memOk = $true
 $vramOk = $true
-if ($ris.codice -eq 2) {
+if ($ris.codice -eq 2 -and $Modo -eq 'perapp') {
+    # per l'app il modello non si carica adesso: il suo Loader mostra lo stesso problema e lascia cambiare i valori
+    foreach ($pr in @($j.problems_it)) { if ($pr) { Avviso "$pr (si sistema nel Loader dell'app prima di caricare)" } }
+} elseif ($ris.codice -eq 2) {
     foreach ($pr in @($j.problems_it)) { if ($pr) { Errore $pr } }
     $memOk = $false
 } else { Ok 'il profilo entra nella memoria di questo PC' }
@@ -460,16 +587,22 @@ if ($orfani.Count -gt 0) {
 
 # ------------------------------------------------------------------ 5. avvio
 # --lazy: il server web risponde subito (la chat si apre in pochi secondi) e il modello si carica con POST /load
-$pyArgs = @('-m', 'serve.server', '--engine', 'strata', '--config', ('"' + $ConfigPath + '"'), '--lazy')
+# (STRATA_ENGINE=mock: il motore finto, solo per le prove degli script e dell'app; niente modello)
+$motore = if ($env:STRATA_ENGINE -eq 'mock') { 'mock' } else { 'strata' }
+$pyArgs = @('-m', 'serve.server', '--engine', $motore, '--config', ('"' + $ConfigPath + '"'), '--lazy')
+if ($motore -eq 'mock') { $pyArgs += @('--port', [string]$Porta) }
 $comando = "`"$VenvPython`" " + ($pyArgs -join ' ')
 Scrivi ''
 Scrivi '4. Avvio'
 Scrivi "  cartella:  $Root"
 Scrivi "  comando:   $comando"
 Scrivi "  priorita': Normale (BelowNormal rallenta molto il caricamento)"
-if ($Sfondo) { Scrivi "  modo:      in sfondo (PID in $PidFile; fermarlo con Ferma-Strata.ps1)" }
+if ($Staccato) { Scrivi "  modo:      solo server, staccato dalla finestra (PID in $PidFile; fermarlo con Ferma-Strata.ps1)" }
+elseif ($Modo -eq 'perapp') { Scrivi "  modo:      per l'app, legato all'app (chiuderla con Spegni ferma tutto)" }
 else         { Scrivi '  modo:      legato a questa finestra (chiuderla o Ctrl+C ferma tutto)' }
-Scrivi "  poi:       apre $url appena il server web risponde (pochi secondi) e carica il modello con POST ${url}load"
+if ($Modo -eq 'perapp') { Scrivi "  poi:       il server web risponde su $url e il modello si carica dal Loader dell'app" }
+elseif ($ApriBrowser) { Scrivi "  poi:       apre $url appena il server web risponde (pochi secondi) e carica il modello con POST ${url}load" }
+else { Scrivi "  poi:       carica il modello con POST ${url}load appena il server web risponde (pochi secondi); il browser non si apre" }
 if ($EngineLog) { Scrivi "  log motore: $EngineLog" }
 
 if (-not ($memOk -and $vramOk)) {
@@ -491,10 +624,14 @@ $ErrLog = Join-Path $LogDir "strata-server$suffisso.err.log"
 $EngineLogInizio = 0L
 if ($EngineLog -and (Test-Path -LiteralPath $EngineLog)) { $EngineLogInizio = (Get-Item -LiteralPath $EngineLog).Length }
 
-if ($Sfondo) {
-    $p = Start-Process -FilePath $VenvPython -ArgumentList $pyArgs -WorkingDirectory $Root -WindowStyle Hidden `
-                       -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog -PassThru
+if ($Staccato) {
+    [StrataWin.Std]::Inherit($false)
+    try {
+        $p = Start-Process -FilePath $VenvPython -ArgumentList $pyArgs -WorkingDirectory $Root -WindowStyle Hidden `
+                           -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog -PassThru
+    } finally { [StrataWin.Std]::Inherit($true) }
 } else {
+    # legato a questa finestra (o all'app che ha avviato questo script: un Job Object dentro il suo)
     [StrataWin.Job]::Create()
     # stessa console: il server scrive qui il suo log dal vivo e riceve Ctrl+C e la chiusura della finestra
     $p = Start-Process -FilePath $VenvPython -ArgumentList $pyArgs -WorkingDirectory $Root -NoNewWindow -PassThru
@@ -503,14 +640,14 @@ if ($Sfondo) {
 $null = $p.Handle                    # tenere l'handle: senza, .NET non sa dare il codice di uscita
 try { $p.PriorityClass = 'Normal' } catch { }
 $avvio = [string]$p.StartTime.ToUniversalTime().Ticks       # con il PID riconosce il processo (i PID si riusano)
-(@{ pid = $p.Id; avvio = $avvio; porta = $Porta; modo = $(if ($Sfondo) { 'sfondo' } else { 'finestra' });
+(@{ pid = $p.Id; avvio = $avvio; porta = $Porta; modo = $(if ($Staccato) { 'sfondo' } elseif ($Modo -eq 'perapp') { 'app' } else { 'finestra' });
    profilo = $ProfiloNome; modello = [string]$j.model } |
     ConvertTo-Json -Compress) | Set-Content -LiteralPath $PidFile -Encoding ASCII
 Ok "server avviato (PID $($p.Id))"
 
 function Mostra-Log {
     # nel modo finestra il server scrive gia' qui; in sfondo si mostra il suo output dai file
-    if ($Sfondo) {
+    if ($Staccato) {
         foreach ($r in (Righe-Nuove $OutLog)) { Scrivi "  [server] $r" 'DarkGray' }
         foreach ($r in (Righe-Nuove $ErrLog)) { Scrivi "  [server] $r" 'DarkYellow' }
     }
@@ -545,15 +682,25 @@ try {
     if ($p.HasExited -or -not (Risponde $Porta)) {
         if ($p.HasExited) { Errore "il server si e' chiuso subito (codice $($p.ExitCode))." }
         else { Errore 'il server web non risponde dopo 2 minuti.' }
-        if ($Sfondo -and (Test-Path -LiteralPath $ErrLog)) { Get-Content -LiteralPath $ErrLog -Tail 25 | ForEach-Object { Scrivi "    $_" 'DarkYellow' } }
+        if ($Staccato -and (Test-Path -LiteralPath $ErrLog)) { Get-Content -LiteralPath $ErrLog -Tail 25 | ForEach-Object { Scrivi "    $_" 'DarkYellow' } }
         if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
         $finito = $true
         Esci 1
     }
 
+    if ($Modo -eq 'perapp') {
+        # l'app mostra il Loader: si sceglie e si carica da li'; questo script resta finche' il server vive
+        Ok ("server web attivo in {0:N0} s su {1}: il modello si carica dal Loader dell'app" -f ((Get-Date) - $inizio).TotalSeconds, $url)
+        $pronto = $true
+        while (-not $p.HasExited) { Start-Sleep -Seconds 1 }
+        Scrivi "  Strata si e' fermato (codice $($p.ExitCode))."
+        $finito = $true
+        Esci 0
+    }
     # b) subito la pagina web, poi il caricamento del modello (POST /load, la richiesta che usa la pagina Monitor)
-    Ok ("server web attivo in {0:N0} s: apro la chat (le domande aspettano che il modello sia caricato)" -f ((Get-Date) - $inizio).TotalSeconds)
+    if ($ApriBrowser) { Ok ("server web attivo in {0:N0} s: apro la chat (le domande aspettano che il modello sia caricato)" -f ((Get-Date) - $inizio).TotalSeconds) }
+    else { Ok ("server web attivo in {0:N0} s su {1}" -f ((Get-Date) - $inizio).TotalSeconds, $url) }
     Apri-Browser $url
     Scrivi '  carico il modello (le prime volte servono alcuni minuti; avanzamento qui sotto) ...' 'Cyan'
     Add-Type -AssemblyName System.Net.Http
@@ -571,7 +718,7 @@ try {
         if (-not $avvisatoTimeout -and ((Get-Date) - $inizioCarico).TotalMinutes -ge $TimeoutMinuti) {
             $avvisatoTimeout = $true
             Avviso "dopo $TimeoutMinuti minuti il modello non e' ancora caricato."
-            if ($Sfondo) { break }
+            if ($Staccato) { break }
             Avviso 'Continuo ad aspettare: chiudi la finestra o premi Ctrl+C per rinunciare.'
         }
         if (((Get-Date) - $ultimoAvviso).TotalSeconds -ge 30) {
@@ -614,8 +761,8 @@ try {
     $pronto = $true
     Scrivi ''
     Ok ("modello caricato in {0:mm\:ss}: chat {1}  -  API {1}v1" -f ((Get-Date) - $inizioCarico), $url)
-    if ($Sfondo) {
-        Scrivi "  Il server resta attivo in sfondo (PID $($p.Id)). Per fermarlo: Ferma-Strata.ps1" 'Cyan'
+    if ($Staccato) {
+        Scrivi "  Il server resta attivo in sfondo (PID $($p.Id)). Per fermarlo: Ferma-Strata.ps1$(if ($Porta -ne 7232) { " --port $Porta" })" 'Cyan'
         $finito = $true
         Esci 0
     }
@@ -626,12 +773,12 @@ try {
     $finito = $true
 } finally {
     if ($http) { $http.Dispose() }
-    if (-not $Sfondo -and -not $p.HasExited) {
+    if (-not $Staccato -and -not $p.HasExited) {
         # Ctrl+C: anche il server lo riceve e chiude il motore da se'; gli lascio il tempo di liberare la memoria
         Scrivi '  fermo Strata (attendo che il motore liberi la memoria) ...' 'Cyan'
         if (-not $p.WaitForExit(90000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
         $finito = $true
     }
-    if (-not $Sfondo) { Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue }
+    if (-not $Staccato) { Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue }
 }
-if (-not $Sfondo -and $finito) { Esci 0 }
+if (-not $Staccato -and $finito) { Esci 0 }

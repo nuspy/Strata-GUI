@@ -306,7 +306,7 @@ function syncControls() {
     $("ld-vision-note").textContent = t("ld.vision.restart");
   }
   const name = (LD.profiles.find((p) => p.id === LD.selected) || {}).name || "Valori sicuri";
-  $("ld-cmd").textContent = `pwsh -File Avvia-Strata.ps1 --config "${name}" --port ${Number($("ld-port").value) || 7232} -Sfondo -SenzaBrowser`;
+  $("ld-cmd").textContent = `pwsh -File Avvia-Strata.ps1 -server --config "${name}" --port ${Number($("ld-port").value) || 7232}`;
 }
 
 function onFormInput() {

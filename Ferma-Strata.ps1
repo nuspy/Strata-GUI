@@ -11,11 +11,16 @@
 
 .PARAMETER Port
     La porta del server da fermare (anche --port N; predefinita: quella della configurazione, 7232).  Con piu'
-    server attivi si fermano solo quello sulla porta e il suo motore.
+    server attivi si fermano solo quello sulla porta e il suo motore.  Funziona con ogni modo di Avvia-Strata.ps1
+    (-gui, -browser, -server); un server avviato dall'app si spegne meglio dall'app (icona -> Spegni).
+
+.PARAMETER Prova
+    Dice quale server e quale motore fermerebbe, senza fermare niente (anche --prova).
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [int]$Port = 0,
+    [switch]$Prova,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto
 )
 
@@ -25,12 +30,14 @@ $ErrorActionPreference = 'Stop'
 $Root       = $PSScriptRoot
 $ConfigPath = Join-Path $Root 'strata-orca-iq3_xxs.json'
 $PidFile    = Join-Path $Root 'logs\strata-orca.pid'
+# le stesse forme di Avvia-Strata.ps1: uno o due trattini, --nome=valore, maiuscole e minuscole indifferenti
 $altri = @($Resto | Where-Object { $_ })
 for ($i = 0; $i -lt $altri.Count; $i++) {
     $x = [string]$altri[$i]
     if ($x -match '^--?port=(\d+)$') { $Port = [int]$Matches[1] }
     elseif ($x -match '^--?port$' -and $i + 1 -lt $altri.Count) { $Port = [int]$altri[$i + 1]; $i++ }
-    else { Write-Host "  [X]   argomento sconosciuto: $x (si usa -Port/--port N)" -ForegroundColor Red; exit 1 }
+    elseif ($x -match '^--?prova$') { $Prova = [switch]$true }
+    else { Write-Host "  [X]   argomento sconosciuto: $x (si usano -port/--port N e -prova)" -ForegroundColor Red; exit 1 }
 }
 if ($PSBoundParameters.ContainsKey('Port') -or $Port -ne 0) {
     if ($Port -lt 1 -or $Port -gt 65535) { Write-Host "  [X]   porta non valida: $Port (da 1 a 65535)" -ForegroundColor Red; exit 1 }
@@ -133,11 +140,16 @@ $ramPrima = RamDisponibileGiB
 if ($serverPid) {
     $testoModo = ''
     if ($modo -eq 'finestra') { $testoModo = ' (legato alla finestra di Avvia-Strata: si chiudera'' anche quella)' }
-    elseif ($modo -eq 'sfondo') { $testoModo = ' (in sfondo)' }
+    elseif ($modo -eq 'sfondo') { $testoModo = ' (in sfondo, -server)' }
+    elseif ($modo -eq 'app') { $testoModo = ' (avviato dall''app: l''app restera'' aperta senza server)' }
     Scrivi "  server: PID $serverPid$testoModo"
 }
 if ($motori.Count -gt 0) { Scrivi "  motore: PID $(($motori | ForEach-Object ProcessId) -join ', ')" }
 Scrivi "  RAM disponibile adesso: $ramPrima GiB"
+if ($Prova) {
+    Ok 'prova: fermerei il server e il motore qui sopra (niente e'' stato fermato).'
+    Esci 0
+}
 
 # ------------------------------------------------------------------ 2. scarica il modello (uscita ordinata del motore)
 if ($serverPid) {
