@@ -11,6 +11,7 @@ internal sealed class Options
     public string? Root;              // --root DIR: the Strata folder (else found upward from the exe)
     public string BaseConfig = "strata-orca-iq3_xxs.json";   // optional: without it the chosen model's settings write one
     public bool DialogOnly;
+    public bool MigrateOnly;
 
     public static Options Parse(string[] args)
     {
@@ -32,6 +33,7 @@ internal sealed class Options
                 // scripts this app starts inherit it
                 case "--dati": if (next != null) Environment.SetEnvironmentVariable("STRATA_LOADER_DATA", Path.GetFullPath(next)); i++; break;
                 case "--solo-dialogo": o.DialogOnly = true; break;   // tests: show the start dialog, then exit
+                case "--solo-migrazione": o.MigrateOnly = true; break;   // tests: copy the old app-state.json over, then exit
             }
         }
         return o;
@@ -46,6 +48,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var opts = Options.Parse(args);
+        if (opts.MigrateOnly) { AppState.Migrate(); return File.Exists(AppState.PathName) ? 0 : 1; }
         using var mutex = new Mutex(true, opts.InstanceName, out bool first);
         if (!first)
         {

@@ -5,13 +5,37 @@ using System.Text.Json.Nodes;
 
 namespace StrataApp;
 
-/// The app's per-user state (%LOCALAPPDATA%\Strata\app-state.json): the model used last time, the hints shown.
+/// The app's per-user state (app-state.json next to the Loader's profiles: $STRATA_LOADER_DATA, else
+/// %APPDATA%\StrataPannello): the model used last time, the hints shown.  The file of earlier versions
+/// (%LOCALAPPDATA%\Strata\app-state.json) is copied over once; WebView2's cache stays in %LOCALAPPDATA%\Strata.
 internal static class AppState
 {
-    private static readonly string PathName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                                           "Strata", "app-state.json");
+    public static string DataDir => Environment.GetEnvironmentVariable("STRATA_LOADER_DATA") is { Length: > 0 } d ? d :
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StrataPannello");
+    public static string PathName => Path.Combine(DataDir, "app-state.json");
+    public static string LegacyPath => Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") is { Length: > 0 } l ? l :
+                                                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                                    "Strata", "app-state.json");
+    private static bool migrated;
+
+    /// Copies the old file once (a copy: the old one stays, so an older app still finds it).
+    public static void Migrate()
+    {
+        if (migrated) return;
+        migrated = true;
+        try
+        {
+            if (!File.Exists(PathName) && File.Exists(LegacyPath))
+            {
+                Directory.CreateDirectory(DataDir);
+                File.Copy(LegacyPath, PathName);
+            }
+        }
+        catch { /* only a convenience */ }
+    }
     private static JsonObject Load()
     {
+        Migrate();
         try { return JsonNode.Parse(File.ReadAllText(PathName)) as JsonObject ?? new JsonObject(); }
         catch { return new JsonObject(); }
     }
