@@ -13,7 +13,7 @@
     La porta del server da fermare (anche --port N; predefinita: quella della configurazione, 7232).  Con piu'
     server attivi si fermano solo quello sulla porta e il suo motore.
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [int]$Port = 0,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto

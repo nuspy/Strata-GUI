@@ -66,7 +66,7 @@
     Se un server Strata di questa cartella e' gia' attivo (su qualunque porta) non ne avvia un altro: dice indirizzo,
     profilo e modello ed esce con 0.  Agenti: docs/WINDOWS_APP.md.
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$Prova,
     [switch]$Sfondo,
