@@ -306,6 +306,42 @@ def _parse(mm, size: int):
     return meta, tensors, (pos + align - 1) // align * align, size
 
 
+# The sampling a GGUF recommends (llama.cpp's general.sampling.* keys, gguf-py constants.py), by the request field
+# it is the default of; presence_penalty / frequency_penalty are not llama.cpp keys but are read when a file has them
+SAMPLING_KEYS = {"temp": "temperature", "top_p": "top_p", "top_k": "top_k", "min_p": "min_p",
+                 "penalty_repeat": "repetition_penalty", "penalty_last_n": "penalty_last_n",
+                 "presence_penalty": "presence_penalty", "frequency_penalty": "frequency_penalty"}
+
+
+def sampling_of(meta: dict) -> dict:
+    """The model's own sampling defaults from its header (general.sampling.temp, top_p, top_k, ...), as the request
+    fields they are defaults of; {} when the file declares none.  Values out of range are left out."""
+    out = {}
+    for key, field in SAMPLING_KEYS.items():
+        v = meta.get(f"general.sampling.{key}")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+            continue
+        if field in ("top_k", "penalty_last_n"):
+            if v == int(v) and v >= 0:
+                out[field] = int(v)
+        elif field in ("top_p", "min_p"):
+            if 0 <= v <= 1:
+                out[field] = round(float(v), 4)
+        elif v >= 0:
+            out[field] = round(float(v), 4)
+    return out
+
+
+def model_sampling(path) -> dict:
+    """sampling_of() for a model file (its shard 1's header; a read-only look at its first pages); {} when the file
+    cannot be read or declares nothing."""
+    try:
+        first = shard_paths(os.path.abspath(str(path)))[0]
+        return sampling_of(read_header(first)[0])
+    except (OSError, ValueError, struct.error, IndexError, TypeError):
+        return {}
+
+
 def tensor_bytes(type_name: str, dims) -> int | None:
     geom = BLOCK_GEOMETRY.get(type_name)
     if geom is None:
@@ -381,7 +417,7 @@ def summarize(meta: dict, tensors: list, data_start: int, size: int) -> dict:
         "n_tensors": len(tensors), "types": dict(types.most_common()), "experts": experts,
         "unknown": sorted(unknown), "compat": len(compat), "compat_some": compat[:4], "dense_bytes": dense,
         "ple": ple, "token_embd": "token_embd.weight" in names, "truncated": max_end > size,
-        "data_start": data_start,
+        "data_start": data_start, "sampling": sampling_of(meta),
     }
 
 
@@ -441,7 +477,9 @@ def file_summaries(paths: list[str], cache: dict, force: bool = False) -> tuple[
             out[p] = {"error": str(e), "size": 0}
             continue
         hit = cache.get(p)
-        if not force and hit and hit.get("size") == st.st_size and hit.get("mtime_ns") == st.st_mtime_ns:
+        # a summary cached before the sampling defaults were read is read again (once)
+        fresh = hit and ("sampling" in hit.get("summary", {}) or "error" in hit.get("summary", {}))
+        if not force and fresh and hit.get("size") == st.st_size and hit.get("mtime_ns") == st.st_mtime_ns:
             out[p] = hit["summary"]
             continue
         try:
@@ -724,6 +762,7 @@ def model_record(first: str, members: list[str], sums: dict, folder: str | None,
         "folder": os.path.dirname(first), "publisher": parts[0] if parts else "", "repo": parts[1] if len(parts) > 1 else "",
         "quant": quant_of(first, s1), "experts_quant": " / ".join(dict.fromkeys(f"{g}/{d}" for g, d in fmts[:2])),
         "arch": m.get("arch") or s1.get("arch"), "license": s1.get("license") or "", "size_bytes": m.get("size", 0), "size_gb": round(m.get("size", 0) / 1e9, 2),
+        "sampling": dict(s1.get("sampling") or {}),
         "shards": len(members), "shards_found": len(found), "shard_files": members,
         "n_expert": m.get("expert_count"), "context_length": m.get("context_length"),
         "arena_mib": round(sum(r.get("bytes", 0) for roles in exps.values() for r in roles.values()) / MIB, 1),

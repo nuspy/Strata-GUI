@@ -360,7 +360,7 @@ def main(argv=None) -> int:
         cfg = runconfig.load(a.base) if a.base and Path(a.base).is_file() else None
         lst = M.listing(L.native_model(cfg) if cfg else None, force=a.rescan)
         keep = ("id", "name", "file", "publisher", "quant", "experts_quant", "size_gb", "shards", "status", "reason",
-                "pack", "mtp", "current", "arch", "slug", "license", "steps", "arena_mib", "n_expert")
+                "pack", "mtp", "current", "arch", "slug", "license", "steps", "arena_mib", "n_expert", "sampling")
         if a.find is not None:
             mid = M.resolve_model_arg(a.find)
             rec = M.find(mid) if mid else None

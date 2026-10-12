@@ -164,7 +164,10 @@ main { flex: 1; min-height: 0; display: flex; }
               font: 500 var(--st-fs-sm)/1 var(--st-font); cursor: pointer; }
 .seg button[aria-checked="true"] { background: var(--st-surface); color: var(--st-ink); font-weight: var(--st-fw-bold);
                                    box-shadow: var(--st-sh-card); }
-.drawer-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--st-s-3); margin-top: var(--st-s-2); }
+.drawer-actions { display: flex; flex-wrap: wrap; gap: var(--st-s-3); margin-top: var(--st-s-2); }
+.drawer-actions .st-btn { flex: 1 1 130px; min-height: 44px; height: auto; padding: 8px 12px; white-space: normal; text-align: center; }
+.s-active { margin: 0; color: var(--st-ink); font-weight: 600; }
+#s-model-note { margin: 0; }
 .st-toast { animation: toast-in 180ms var(--st-ease); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 

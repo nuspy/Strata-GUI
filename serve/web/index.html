@@ -242,10 +242,13 @@
         <button type="button" class="st-btn st-btn--secondary" id="s-p-save" data-i18n="cs.p.save">Save as…</button>
         <button type="button" class="st-btn st-btn--secondary" id="s-p-rename" data-i18n="cs.p.rename">Rename</button>
         <button type="button" class="st-btn st-btn--secondary" id="s-p-delete" data-i18n="cs.p.delete">Delete</button>
+        <button type="button" class="st-btn st-btn--secondary" id="s-p-default" data-i18n="cs.p.makedefault">Make default</button>
         <button type="button" class="st-btn st-btn--secondary" id="s-p-export" data-i18n="cs.p.export">Export</button>
         <button type="button" class="st-btn st-btn--secondary" id="s-p-import" data-i18n="cs.p.import">Import</button>
         <input type="file" id="s-p-file" accept="application/json,.json" hidden>
       </div>
+      <p class="muted small s-active" id="s-active" role="status" aria-live="polite"></p>
+      <p class="muted small" id="s-model-note"></p>
     </div>
     <div class="st-field">
       <label class="st-label" for="s-thinking">Thinking <output id="o-thinking"></output></label>
@@ -352,8 +355,9 @@
       these settings for anything they don't set themselves</span></span>
       <button class="st-toggle" id="s-share" role="switch" aria-checked="false" aria-label="Use for other apps too"></button></div>
     <div class="drawer-actions">
-      <button class="st-btn st-btn--secondary" id="s-reset" type="button">Reset</button>
-      <button class="st-btn st-btn--primary" id="s-apply" type="button">Apply</button>
+      <button class="st-btn st-btn--secondary" id="s-reset" type="button" data-i18n="cs.reset">Model defaults</button>
+      <button class="st-btn st-btn--secondary" id="s-md" type="button" data-i18n="cs.md" hidden>Restore Machine Default</button>
+      <button class="st-btn st-btn--primary" id="s-apply" type="button" data-i18n="cs.apply">Apply</button>
     </div>
   </div>
 </aside>

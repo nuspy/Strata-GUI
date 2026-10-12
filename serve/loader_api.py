@@ -116,7 +116,7 @@ def model_brief(rec: dict | None) -> dict | None:
         return None
     return {k: rec.get(k) for k in ("id", "name", "file", "status", "reason", "quant", "experts_quant", "size_gb",
                                     "shards", "pack", "mtp", "mtp_kind", "ple", "arena_mib", "notes", "projectors",
-                                    "publisher")}
+                                    "publisher", "sampling")}
 
 
 def predict(svc, cfg: dict, form: dict) -> dict:
@@ -461,7 +461,9 @@ def presets(req: dict | None = None) -> tuple[int, dict]:
         return 400, e.body()
     except OSError as e:
         return 500, {"error": {"type": "server_error", "message": f"the presets cannot be written: {e}"}}
-    return 200, {"items": items}
+    # the default preset (what a page uses until it picks another): "Machine Default" after the wizard, or one chosen
+    # by hand; null = the model's own values
+    return 200, {"items": items, "default": L.default_id("presets"), "machine_default": L.MACHINE_ID}
 
 
 # ------------------------------------------------------------------------------------------------ the chat's context

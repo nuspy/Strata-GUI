@@ -566,12 +566,28 @@ function markdown(text) {
 }
 
 // ------------------------------------------------------------------ Chat
-const DEFAULTS = {thinking: "high", temperature: 0.6, top_p: 0.95, top_k: 20, max: "", seed: "", show: true, esp: true, mcp: true,
-                  min_p: 0, repeat: 1, presence: 0, frequency: 0, budget: "", stop: "", system: "",
+// The sampling starts from what the model recommends (its GGUF header's general.sampling.*, GET /props
+// model_defaults); only when the model declares nothing, Qwen's generic values below (the drawer says so).
+const FALLBACK_SAMPLING = {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, repeat: 1, presence: 0, frequency: 0};
+const DEFAULTS = {thinking: "high", ...FALLBACK_SAMPLING, max: "", seed: "", show: true, esp: true, mcp: true,
+                  budget: "", stop: "", system: "",
                   format: "text", schema_name: "answer", schema: "", policy: "stop", threshold: 0.8, keep: 4, reserve: 4096};
+const MODEL_FIELDS = {temperature: "temperature", top_p: "top_p", top_k: "top_k", min_p: "min_p",
+                      repetition_penalty: "repeat", presence_penalty: "presence", frequency_penalty: "frequency"};
+let modelDefaults = null;             // the model's recommended sampling ({} = it declares none; null = not read yet)
+function modelBase() {
+  const out = {...DEFAULTS};
+  for (const [k, v] of Object.entries(modelDefaults || {})) if (MODEL_FIELDS[k]) out[MODEL_FIELDS[k]] = v;
+  return out;
+}
+// Which settings this page uses, kept per browser (and per app): "default" follows the current default preset
+// ("Machine Default" once the configuration wizard ran, else the model's values), "preset:<id>" a saved preset,
+// "custom" the values edited and applied here.  Nothing chosen yet = "default".
+let chatSel = store.get("chat_sel", "default");
+let presetDefault = null;             // the default preset's id (GET /presets), null = the model's values
 // the start of the summary message a compaction puts in the request (serve/context_fit.py SUMMARY_PREFIX)
 const SUMMARY_PREFIX = "Summary of the earlier part of this conversation (compacted to fit the context):\n\n";
-let settings = {...DEFAULTS, ...store.get("sampling", {})};
+let settings = chatSel === "custom" ? {...DEFAULTS, ...store.get("sampling", {})} : {...DEFAULTS};
 let messages = store.get("chat", []);
 let attachments = [];                 // {name, url}
 let busy = null;                      // {controller, msg}
@@ -1159,13 +1175,13 @@ function openDrawer(open) {
   $("drawer").dataset.open = String(open);
   $("drawer").setAttribute("aria-hidden", String(!open));
   $("scrim").hidden = !open;
-  if (open) { loadDrawer(); loadShared(); loadMcp(); loadPresets(); setTimeout(() => $("drawer-close").focus(), 50); }
+  if (open) { loadDrawer(); loadShared(); loadMcp(); loadPresets().then(() => fillPresets()); setTimeout(() => $("drawer-close").focus(), 50); }
   else if (tab === "chat") $("sampling-btn").focus();
 }
 const segPick = (id, v) => { for (const b of $(id).children) b.setAttribute("aria-checked", String(b.dataset.v === v)); };
 const segGet = (id, d) => { const b = [...$(id).children].find((x) => x.getAttribute("aria-checked") === "true"); return b ? b.dataset.v : d; };
 function loadDrawer(s = settings) {
-  s = {...DEFAULTS, ...s};
+  s = {...modelBase(), ...s};
   segPick("s-thinking", s.thinking);
   $("s-temp").value = s.temperature; $("s-topp").value = s.top_p; $("s-topk").value = s.top_k;
   $("s-minp").value = s.min_p; $("s-repeat").value = s.repeat; $("s-presence").value = s.presence; $("s-frequency").value = s.frequency;
@@ -1274,11 +1290,27 @@ $("s-format").onchange = () => {
   outputs();
 };
 for (const id of ["s-show", "s-esp", "s-mcp", "s-share"]) $(id).onclick = () => $(id).setAttribute("aria-checked", String($(id).getAttribute("aria-checked") !== "true"));
-$("s-reset").onclick = () => { loadDrawer(DEFAULTS); $("s-preset").value = ""; };
+// "Model defaults": the values the model's GGUF recommends (or the generic ones, said in the note)
+$("s-reset").onclick = () => { loadDrawer(modelBase()); $("s-preset").value = ""; showActive(); };
+// "Ripristina Machine Default": the preset the configuration wizard saved
+$("s-md").onclick = () => {
+  const p = presets.find((x) => x.id === MACHINE_PRESET);
+  if (!p) return;
+  loadDrawer({...modelBase(), ...p.data});
+  $("s-preset").value = presetDefault === MACHINE_PRESET ? "__default__" : p.id;
+  showActive();
+};
 $("s-apply").onclick = async () => {
   const s = readDrawer();
   if (s.format === "json_schema" && schemaProblem(s.schema)) { toast("error", t("cs.schema.bad", {e: schemaProblem(s.schema)}), "", 6000); $("s-schema").focus(); return; }
   settings = s;
+  // what this page now follows: the chosen preset (or the default) while its values are unchanged, else "custom"
+  const pick = $("s-preset").value;
+  const same = (a) => SETTING_KEYS.every((k) => String(a[k] ?? "") === String(s[k] ?? ""));
+  if (pick === "__default__" && same(defaultSettings())) chatSel = "default";
+  else if (pick && pick !== "__default__" && presets.some((p) => p.id === pick && same({...modelBase(), ...p.data}))) chatSel = `preset:${pick}`;
+  else chatSel = "custom";
+  store.set("chat_sel", chatSel);
   store.set("sampling", settings);
   const share = $("s-share").getAttribute("aria-checked") === "true";
   openDrawer(false);
@@ -1311,21 +1343,69 @@ function presetSummary(d) {
                 d.system ? "system prompt" : null];
   return bits.filter(Boolean).join(" · ");
 }
-function fillPresets(selected) {
-  $("s-preset").innerHTML = `<option value="">${esc(t("cs.p.none"))}</option>` +
+const MACHINE_PRESET = "machine-default";      // serve/loader.py MACHINE_ID: the wizard's preset
+const SETTING_KEYS = Object.keys(DEFAULTS);
+function defaultPreset() { return presets.find((p) => p.id === presetDefault) || null; }
+function defaultSettings() { const d = defaultPreset(); return d ? {...modelBase(), ...d.data} : modelBase(); }
+// the settings this page follows (chatSel above): a preset that was deleted falls back to the default
+function resolveSettings() {
+  if (chatSel.startsWith("preset:")) {
+    const p = presets.find((x) => x.id === chatSel.slice(7));
+    if (p) return {...modelBase(), ...p.data};
+    chatSel = "default";
+    store.set("chat_sel", chatSel);
+  }
+  if (chatSel === "custom") return {...modelBase(), ...store.get("sampling", {})};
+  return defaultSettings();
+}
+function selValue() { return chatSel === "default" ? "__default__" : chatSel.startsWith("preset:") ? chatSel.slice(7) : ""; }
+function fillPresets(selected = selValue()) {
+  const d = defaultPreset();
+  $("s-preset").innerHTML = `<option value="__default__">${esc(t("cs.p.default", {n: d ? d.name : t("cs.p.modelvals")}))}</option>` +
+    `<option value="">${esc(t("cs.p.none"))}</option>` +
     presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(presetSummary(p.data || {}))}</option>`).join("");
-  $("s-preset").value = selected || "";
+  $("s-preset").value = [...$("s-preset").options].some((o) => o.value === selected) ? selected : "__default__";
   const cur = presets.find((p) => p.id === $("s-preset").value);
   $("s-p-rename").disabled = $("s-p-delete").disabled = !cur;
+  $("s-p-default").disabled = !cur || cur.id === presetDefault;
+  $("s-md").hidden = !presets.some((p) => p.id === MACHINE_PRESET);
+  showActive();
+}
+// "In use": what this page follows now, and where the model's starting values come from
+function showActive() {
+  const v = $("s-preset").value, d = defaultPreset();
+  const p = presets.find((x) => x.id === v);
+  $("s-active").textContent = v === "__default__" ? t("cs.active.default", {n: d ? d.name : t("cs.p.modelvals")}) :
+    p ? t("cs.active.preset", {n: p.name}) : t("cs.active.custom");
+  const md = modelDefaults || {};
+  const bits = ["temperature", "top_p", "top_k", "min_p", "repetition_penalty"].filter((k) => md[k] != null)
+    .map((k) => `${{temperature: "temp", top_p: "top-p", top_k: "top-k", min_p: "min-p", repetition_penalty: "repeat"}[k]} ${md[k]}`);
+  $("s-model-note").textContent = modelDefaults === null ? "" : bits.length ? t("cs.model.from", {v: bits.join(" · ")}) :
+    t("cs.model.none", {v: `temp ${FALLBACK_SAMPLING.temperature} · top-p ${FALLBACK_SAMPLING.top_p} · top-k ${FALLBACK_SAMPLING.top_k}`});
 }
 async function loadPresets() {
   try {
     const r = await fetch("presets", {headers: headers()});
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    presets = (await r.json()).items || [];
+    const j = await r.json();
+    presets = j.items || [];
+    presetDefault = j.default || null;
     store.set("presets", presets);
-  } catch (e) { presets = store.get("presets", []); }
-  fillPresets($("s-preset").value);
+    store.set("preset_default", presetDefault);
+  } catch (e) { presets = store.get("presets", []); presetDefault = store.get("preset_default", null); }
+}
+// the model's recommended sampling (GET /props), then the settings this page follows
+async function loadModelDefaults() {
+  try {
+    const r = await fetch("props", {headers: headers()});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    modelDefaults = (await r.json()).model_defaults || {};
+  } catch (e) { modelDefaults = modelDefaults || {}; }
+}
+async function initChatSettings() {
+  await Promise.all([loadModelDefaults(), loadPresets()]);
+  settings = resolveSettings();
+  meterSoon();
 }
 async function presetAction(body) {
   try {
@@ -1333,6 +1413,7 @@ async function presetAction(body) {
     const j = await r.json();
     if (!r.ok) throw new Error((j.error && (LANG === "it" && j.error.message_it || j.error.message)) || `HTTP ${r.status}`);
     presets = j.items || [];
+    presetDefault = j.default || null;
     store.set("presets", presets);
     return true;
   } catch (e) {
@@ -1352,9 +1433,19 @@ async function presetAction(body) {
   }
 }
 $("s-preset").onchange = () => {
-  const p = presets.find((x) => x.id === $("s-preset").value);
-  if (p) loadDrawer({...DEFAULTS, ...p.data});
-  fillPresets($("s-preset").value);
+  const v = $("s-preset").value;
+  const p = presets.find((x) => x.id === v);
+  if (p) loadDrawer({...modelBase(), ...p.data});
+  else if (v === "__default__") loadDrawer(defaultSettings());
+  else if (v === "") loadDrawer({...modelBase(), ...store.get("sampling", {})});
+  fillPresets(v);
+};
+$("s-p-default").onclick = async () => {
+  const cur = presets.find((x) => x.id === $("s-preset").value);
+  if (cur && await presetAction({action: "set_default", id: cur.id})) {
+    fillPresets("__default__");
+    toast("success", t("cs.p.defaultset", {n: cur.name}), "", 3000);
+  }
 };
 $("s-p-save").onclick = async () => {
   const cur = presets.find((x) => x.id === $("s-preset").value);
@@ -1375,7 +1466,7 @@ $("s-p-rename").onclick = async () => {
 $("s-p-delete").onclick = async () => {
   const cur = presets.find((x) => x.id === $("s-preset").value);
   if (!cur || !confirm(t("ld.p.confirmdel", {n: cur.name}))) return;
-  if (await presetAction({action: "delete", id: cur.id})) { fillPresets(""); toast("info", t("cs.p.deleted"), "", 3000); }
+  if (await presetAction({action: "delete", id: cur.id})) { fillPresets("__default__"); toast("info", t("cs.p.deleted"), "", 3000); }
 };
 $("s-p-export").onclick = () => {
   const a = document.createElement("a");
@@ -1411,6 +1502,6 @@ setBusy(false);
 renderChat();
 const startQuestion = new URLSearchParams(location.search).get("q");   // /?q=... starts a chat (a shortcut)
 if (startQuestion) history.replaceState(null, "", location.pathname + location.hash);
-loadHealth().then(loadMcp).then(() => { updateMeter(); if (startQuestion) { $("input").value = startQuestion; send(); } });
+loadHealth().then(loadMcp).then(initChatSettings).then(() => { updateMeter(); if (startQuestion) { $("input").value = startQuestion; send(); } });
 showTab(location.hash.slice(1) || "chat");
 poll();

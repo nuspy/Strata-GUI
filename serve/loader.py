@@ -1082,6 +1082,10 @@ def save_calibration(entry: dict, model: str, path: Path | None = None) -> Path:
 # calibration so the browser and the desktop window share them.  "Valori sicuri" is a built-in load profile that
 # cannot be renamed or deleted.
 SAFE_PROFILE_ID = "builtin:safe"
+# "Machine Default": the load profile and the Chat preset the configuration wizard writes (fixed ids, so "Ripristina
+# Machine Default" finds them); saved items like the others, made the defaults by the wizard
+MACHINE_ID = "machine-default"
+MACHINE_NAME = "Machine Default"
 NAME_MAX = 80
 
 
@@ -1098,24 +1102,40 @@ def load_store(kind: str) -> list[dict]:
         return []
 
 
-def default_id(kind: str = "profiles") -> str:
-    """The load profile marked as the default (Avvia-Strata.ps1 without --config, the desktop app): "Valori sicuri"
-    until another one is chosen (or when the chosen one was deleted)."""
+def _stored_default(kind: str) -> tuple[str | None, bool]:
+    """(the default id written in the store, whether someone chose it: "Rendi predefinito", the wizard)."""
     try:
-        d = json.loads(store_path(kind).read_text(encoding="utf-8")).get("default")
+        doc = json.loads(store_path(kind).read_text(encoding="utf-8"))
+        d = doc.get("default") if isinstance(doc, dict) else None
+        # files written before the choice was recorded: any default but "Valori sicuri" was chosen by hand
+        chosen = bool(doc.get("default_chosen", d not in (None, SAFE_PROFILE_ID))) if isinstance(doc, dict) else False
+        return (d if isinstance(d, str) else None), chosen
     except (OSError, ValueError, AttributeError):
-        d = None
-    if d and any(x.get("id") == d for x in load_store(kind)):
+        return None, False
+
+
+def default_id(kind: str = "profiles") -> str | None:
+    """The default load profile (Avvia-Strata.ps1 without --config, the desktop app) or Chat preset (what a page uses
+    until it picks another): the one chosen by hand ("Rendi predefinito") while it exists, else "Machine Default" once
+    the configuration wizard wrote it, else "Valori sicuri" (profiles) / none (presets: the model's own values)."""
+    d, chosen = _stored_default(kind)
+    items = load_store(kind)
+    if d and chosen and (d == SAFE_PROFILE_ID and kind == "profiles" or any(x.get("id") == d for x in items)):
         return d
-    return SAFE_PROFILE_ID
+    if any(x.get("id") == MACHINE_ID for x in items):
+        return MACHINE_ID
+    return SAFE_PROFILE_ID if kind == "profiles" else None
 
 
-def _write_store(kind: str, items: list[dict], default: str | None = None) -> None:
+def _write_store(kind: str, items: list[dict], default: str | None = None, chosen: bool = False) -> None:
     path = store_path(kind)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = {"version": 1, "items": items}
-    if kind == "profiles":
-        doc["default"] = default if default is not None else default_id(kind)
+    old, was_chosen = _stored_default(kind)
+    if default is not None:                            # a choice: kept as such
+        doc["default"], doc["default_chosen"] = default, chosen
+    elif old is not None:                              # unchanged
+        doc["default"], doc["default_chosen"] = old, was_chosen
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
@@ -1146,13 +1166,13 @@ def store_action(kind: str, req: dict, builtin: list[dict] | None = None) -> lis
     items = load_store(kind)
     action = req.get("action")
     ids = {x.get("id") for x in builtin or []}
-    if action == "set_default":
-        if kind != "profiles":
-            raise LoaderError("action", "only a load profile can be the default", "solo un profilo di carico può essere predefinito")
+    if action == "set_default":                       # a profile, or a preset ("" for presets: the model's values)
         target = req.get("id")
-        if target not in ids and not any(x.get("id") == target for x in items):
-            raise LoaderError("id", "no such profile", "profilo inesistente")
-        _write_store(kind, items, target)
+        if not (kind == "presets" and target in ("", None)) and target not in ids and \
+                not any(x.get("id") == target for x in items):
+            raise LoaderError("id", "no such profile", "profilo inesistente") if kind == "profiles" else \
+                LoaderError("id", "no such preset", "preset inesistente")
+        _write_store(kind, items, target or "", chosen=True)
         return items
 
     def new_id():
@@ -1176,7 +1196,8 @@ def store_action(kind: str, req: dict, builtin: list[dict] | None = None) -> lis
         if same is not None:
             same.update(name=name, data=data, updated=time.time())
         else:
-            items.append({"id": new_id(), "name": name, "data": data, "updated": time.time()})
+            items.append({"id": MACHINE_ID if target == MACHINE_ID else new_id(), "name": name, "data": data,
+                          "updated": time.time()})
     elif action == "rename":
         if req.get("id") in ids:
             raise LoaderError("id", "a built-in profile cannot be renamed", "un profilo predefinito non si rinomina")

@@ -2819,6 +2819,7 @@ class Service:
         self.codex_compaction_cache = False           # #924 (opt-in): a Codex compaction is rendered with its conversation's tools
         self.codex_thread_titles = False              # #923 (opt-in): answer Codex's thread-title turns without the engine
         self.sampling_defaults = dict(sampling_defaults or {})   # the run config's `sampling` block
+        self.model_defaults = {}                      # the sampling the model's GGUF recommends (general.sampling.*)
         self.shared = {}                              # the web app's Chat settings for every client (POST /settings)
         self.shared_path = None                       # where they are kept between starts (next to the config)
         self.config_effort = None                     # #1641: the config's "reasoning_effort": the level for requests with none
@@ -5225,7 +5226,10 @@ def make_handler(svc: Service):
                      "model_alias": svc.model, "chat_template": svc.template.source,
                      "chat_template_caps": svc.template.caps,
                      "modalities": {"vision": svc.vision is not None}, "models_autoload": hasattr(svc.engine, "restart"),
-                     "is_sleeping": not svc.loaded()}
+                     "is_sleeping": not svc.loaded(),
+                     # the model's own recommended sampling (its GGUF header): the web app's Chat starts from it
+                     "model_defaults": dict(svc.model_defaults),
+                     "model_defaults_source": "gguf" if svc.model_defaults else None}
             if getattr(svc.engine, "model_path", None):
                 props["model_path"] = svc.engine.model_path
             version = getattr(svc.engine, "info", {}).get("version")
@@ -6541,6 +6545,15 @@ def main() -> int:
     svc.backend = cfg.get("backend")                    # "hip": the AMD cards' readings come from sysfs (#301)
     if a.config:
         svc.config_path = a.config                      # #564: the web page's Settings view
+        try:                                            # the model's recommended sampling: its header, read once
+            from serve import loader as _loader, models as _models
+            native = _loader.native_model(cfg)
+            svc.model_defaults = _models.model_sampling(native) if native else {}
+        except Exception as e:  # noqa: BLE001 - only the Chat's starting values: never stop the server for them
+            print(f"[strata] the model's sampling defaults were not read: {e}", flush=True)
+        if svc.model_defaults:
+            print("[strata] the model recommends: " + ", ".join(f"{k}={v}" for k, v in svc.model_defaults.items()) +
+                  " (the web app's Chat starts from these)", flush=True)
     if a.config:                                        # the Chat settings shared with other apps, from last time
         svc.shared_path = str(Path(a.config).with_suffix("")) + ".shared-settings.json"
         try:
