@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from serve import loader as L
+from serve import models as M
 from serve import runconfig
 
 BUSY_PHASES = ("saving", "unloading", "loading", "calibrating")
@@ -68,6 +69,9 @@ def snapshot(svc, cfg: dict, prof: dict) -> dict:
     info = dict(getattr(svc.engine, "info", {}) or {})
     snap = {"vram_total_mib": round(total / L.MIB) if total else None, "vram_free_mib": free,
             "mem": L.memory_status(), "loaded": loaded}
+    gpu = int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0
+    snap["gpu_processes"] = L.nvml_processes(gpu, skip={os.getpid(),
+                                                        getattr(getattr(svc.engine, "proc", None), "pid", None)})
     if loaded:
         cur = running_form(svc, cfg)
         fixed = sum(L.fixed_vram_mib(cur, prof).values())
@@ -88,13 +92,60 @@ def _calibration(svc, form: dict):
     return fp, L.best_calibration(L.load_calibrations(), svc.model, fp)
 
 
+def model_of(cfg: dict, form: dict) -> dict | None:
+    """The form's model record (serve/models.py) when it is not the run config's own model, else None; a model that
+    is not in the folder, or that Strata cannot run, is a LoaderError on the "model" field."""
+    want = (form or {}).get("model") or ""
+    cur = L.native_model(cfg)
+    if not want or L.same_path(want, cur):
+        return None
+    rec = M.find(want, cur)
+    if rec is None:
+        raise L.LoaderError("model", f"{Path(want).name} is not in the models folder",
+                            f"{Path(want).name} non è nella cartella dei modelli")
+    if rec["status"] == "incompatible":
+        raise L.LoaderError("model", f"{rec['name']}: {rec['reason']['en']}", f"{rec['name']}: {rec['reason']['it']}")
+    return rec
+
+
+def model_brief(rec: dict | None) -> dict | None:
+    if not rec:
+        return None
+    return {k: rec.get(k) for k in ("id", "name", "file", "status", "reason", "quant", "experts_quant", "size_gb",
+                                    "shards", "pack", "mtp", "mtp_kind", "ple", "arena_mib", "notes", "projectors",
+                                    "publisher")}
+
+
 def predict(svc, cfg: dict, form: dict) -> dict:
     v = L.validate(form)
+    rec = model_of(cfg, v)
     prof = L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"), getattr(svc.engine, "info", None))
+    if rec is not None:                                  # another model: its own arena, slots, PLE rows, dense weights
+        prof = M.model_profile(rec)
+        if rec.get("mtp"):
+            v = {**v, "mtp_path": rec["mtp"]}
     snap = snapshot(svc, cfg, prof)
     p = L.plan(v, prof, snap)
-    fp, cal = _calibration(svc, v)
-    return {"form": v, "plan": p, "speed": L.predict_speed(v, p, prof, cal, fp), "slot_mib": round(prof["slot_mib"], 4)}
+    p["warnings"] += L.reserve_warnings(v, snap.get("gpu_processes"))
+    if rec is None:
+        fp, cal = _calibration(svc, v)
+    else:
+        version = (getattr(svc.engine, "info", {}) or {}).get("version")
+        fp = L.fingerprint(rec["slug"], v, version)
+        cal = L.best_calibration(L.load_calibrations(), rec["slug"], fp)
+    speed = L.predict_speed(v, p, prof, cal, fp)
+    if rec is not None and cal is None:
+        speed["confidence"] = "low"
+        speed["notes"].insert(0, L.msg("another model: the speed is scaled from OrcaRouter IQ3_XXS's measurements by "
+                                       "its expert size (low confidence); press Calibrate once it is loaded",
+                                       "un altro modello: la velocità è scalata dalle misure di OrcaRouter IQ3_XXS in "
+                                       "base alla dimensione dei suoi esperti (poco affidabile); premi Calibra quando "
+                                       "è caricato"))
+    return {"form": v, "plan": p, "speed": speed, "slot_mib": round(prof["slot_mib"], 4),
+            "experts_total": int(prof.get("expert_pairs") or 0), "gpu_processes": snap.get("gpu_processes"),
+            "reserve_min_mib": L.RESERVE_MIN_MIB,
+            "model": model_brief(rec) if rec else None, "model_changed": rec is not None,
+            "model_ready": rec is None or rec["status"] == "ready"}
 
 
 def vision_info(cfg: dict) -> dict:
@@ -122,8 +173,11 @@ def view(svc) -> tuple[int, dict]:
     except L.LoaderError as e:              # a hand-edited config the form cannot show: the safe set instead
         out = {"form": None, "plan": None, "speed": None, "config_error": e.body()["error"]}
     info = dict(getattr(svc.engine, "info", {}) or {})
-    safe = {**L.SAFE_DEFAULTS, "mtp_path": saved.get("mtp_path") or "mtp/rt-orca", "mmproj": saved.get("mmproj", ""),
-            "conversation_cache_mib": saved.get("conversation_cache_mib", 0)}
+    models = models_listing(cfg)
+    try:
+        safe, safe_why = safe_for(svc, cfg)
+    except L.LoaderError:
+        safe, safe_why = L.safe_profile(saved)["data"]["form"], {}
     fp, cal = _calibration(svc, running)
     return 200, {
         "file": Path(svc.config_path).name, "model": svc.model, "loaded": svc.loaded(),
@@ -132,7 +186,7 @@ def view(svc) -> tuple[int, dict]:
                                              "vram_free_mib", "arena_mib", "spec", "pool_workers")},
         "saved": saved, "running": running, "differs": {k: v for k, v in saved.items() if running.get(k) != v},
         **out,
-        "safe_defaults": safe, "safe_why": {k: L.msg(*v) for k, v in L.SAFE_WHY.items()},
+        "safe_defaults": safe, "safe_why": safe_why,
         "limits": {"max_context": L.MODEL_MAX_CONTEXT, "min_context": L.CONTEXT_MIN, "kv_formats": list(L.KV_FORMATS),
                    "kv_cell_bytes": L.KV_CELL_BYTES, "kv_resident_min": L.KV_RESIDENT_MIN, "spec_max": L.SPEC_MAX,
                    "parallel_max": L.PARALLEL_MAX, "prefill_auto": list(L.PREFILL_AUTO),
@@ -142,7 +196,103 @@ def view(svc) -> tuple[int, dict]:
         "calibration": cal, "calibration_fingerprint": fp,
         "reloadable": hasattr(svc.engine, "spawn") or not hasattr(svc.engine, "alive"),
         "job": dict(_job(svc)),
+        "models": models,
     }
+
+
+def safe_for(svc, cfg: dict, model_id: str | None = None) -> tuple[dict, dict]:
+    """"Valori sicuri" computed for this PC (the live snapshot, the CPU's cores) and a model: `model_id` (another one
+    from the folder), else the run config's own (its figures from the engine's log)."""
+    from serve import hardware   # noqa: PLC0415
+    saved = L.form_from_config(cfg)
+    rec = model_of(cfg, {"model": model_id}) if model_id else None
+    if rec is not None:
+        prof = M.model_profile(rec)
+        model, name, mtp = rec["id"], rec["name"], rec.get("mtp") or ""
+        mmproj = (rec.get("projectors") or [""])[0]
+    else:
+        prof = L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
+                               getattr(svc.engine, "info", None))
+        model = saved.get("model", "")
+        name = M.display_name(model) if model else ""
+        cur = M.find(model, model) if model else None
+        mtp = (cur or {}).get("mtp") or (saved.get("mtp_path") if saved.get("mtp_path") and
+                                         M.mtp_ready(M.ROOT / saved["mtp_path"]) else "")
+        mmproj = saved.get("mmproj", "") or ((cur or {}).get("projectors") or [""])[0]
+    snap = snapshot(svc, cfg, prof)
+    return L.safe_values(prof, snap, hardware.cpu_cores(), mtp, model, mmproj, name, L.DEFAULT_PORT)
+
+
+def safe_post(svc, req: dict) -> tuple[int, dict]:
+    """POST /loader/safe {model}: "Valori sicuri" for that model (or the run config's) on this PC now."""
+    cfg = _cfg(svc)
+    if cfg is None:
+        return 404, {"error": {"message": "this server was started without a run config"}}
+    try:
+        form, why = safe_for(svc, cfg, req.get("model") or None)
+    except L.LoaderError as e:
+        return 400, e.body()
+    return 200, {"form": form, "why": why}
+
+
+# ------------------------------------------------------------------------------------------------ the models folder
+def models_listing(cfg: dict | None, force: bool = False) -> dict:
+    """The models folder (serve/models.py) with the run config's model marked current; never fails the view."""
+    try:
+        out = dict(M.listing(L.native_model(cfg) if cfg else None, force=force))
+    except Exception as e:  # noqa: BLE001 - a folder that cannot be scanned: said on the page
+        out = {"dir": M.models_dir(), "dir_set": bool(M.models_dir()), "dir_ok": False, "models": [], "others": [],
+               "suggestions": M.suggestions(), "dir_error": M.msg(f"the scan failed: {e}", f"la scansione non è riuscita: {e}")}
+    out["job"] = M.job_state()
+    return out
+
+
+def _cfg(svc) -> dict | None:
+    try:
+        return runconfig.load(svc.config_path) if svc.config_path else None
+    except (OSError, ValueError):
+        return None
+
+
+def models_view(svc) -> tuple[int, dict]:
+    """GET /loader/models: the folder (or that it is not set yet), its models with their status, the preparation."""
+    return 200, models_listing(_cfg(svc))
+
+
+def models_job() -> dict:
+    return {"job": M.job_state()}
+
+
+def models_post(svc, req: dict) -> tuple[int, dict]:
+    """POST /loader/models: set_dir (path) | rescan | prepare (id) | cancel."""
+    action = req.get("action")
+    cfg = _cfg(svc)
+    if action == "set_dir":
+        p, err = M.set_models_dir(req.get("path"))
+        if err:
+            return 400, {"error": {"type": "invalid_request_error", "field": "path", "message": err["en"],
+                                   "message_it": err["it"]}}
+        return 200, models_listing(cfg)
+    if action == "rescan":
+        M.invalidate()
+        return 200, models_listing(cfg, force=bool(req.get("full")))
+    if action == "prepare":
+        if not isinstance(req.get("id"), str):
+            return 400, {"error": {"type": "invalid_request_error", "message": "id: the model's shard 1",
+                                   "message_it": "id: lo shard 1 del modello"}}
+        return M.start_prepare(req["id"], L.native_model(cfg) if cfg else None)
+    if action == "cancel":
+        return M.cancel_prepare()
+    if action == "set_default_model":                 # "Usa come modello predefinito per il server" (null clears)
+        got, err = M.set_default_model(req.get("id") or None)
+        if err:
+            return 400, {"error": {"type": "invalid_request_error", "field": "id", "message": err["en"],
+                                   "message_it": err["it"]}}
+        M.invalidate()
+        return 200, models_listing(cfg)
+    return 400, {"error": {"type": "invalid_request_error",
+                           "message": "action: set_dir, rescan, prepare, cancel or set_default_model",
+                           "message_it": "action: set_dir, rescan, prepare, cancel o set_default_model"}}
 
 
 def status(svc) -> dict:
@@ -232,11 +382,17 @@ def apply(svc, body: dict) -> tuple[int, dict]:
     except (OSError, ValueError) as e:
         return 500, {"error": {"type": "server_error", "message": f"the run config cannot be read: {e}"}}
     v, p = out["form"], out["plan"]
+    if not out["model_ready"]:
+        return 409, {"error": {"type": "model_not_ready",
+                               "message": f"{out['model']['name']} is not prepared yet: press Prepare first",
+                               "message_it": f"{out['model']['name']} non è ancora preparato: premi prima «Prepara»"},
+                     **out}
     if not p["fits"]:                                    # the same rules as the page: checked here again
         return 409, {"error": {"type": "does_not_fit", "message": "; ".join(x["en"] for x in p["problems"]),
                                "message_it": "; ".join(x["it"] for x in p["problems"])}, **out}
     try:
-        new, changed = L.apply_form(cfg, v)
+        rec = model_of(cfg, v)
+        new, changed = L.apply_form(cfg, v, M.engine_settings(rec) if rec else None)
     except L.LoaderError as e:
         return 400, e.body()
     if not (hasattr(svc.engine, "spawn") or not hasattr(svc.engine, "alive")):
@@ -253,11 +409,15 @@ def apply(svc, body: dict) -> tuple[int, dict]:
     if bak:
         print(f"[strata] loader: {', '.join(changed)} changed in {Path(svc.config_path).name} (the earlier file: "
               f"{bak.name})", flush=True)
-    restart = "vision" in changed or changed == ["port"]  # the image encoder and the port: from the next start
+    # the image encoder, the port and another model (its tokenizer and served name are read when the server starts):
+    # from the next start
+    restart = "vision" in changed or changed == ["port"] or "model" in changed
     if restart:
         _set_job(svc, phase="ready", finished=time.time(),
-                 message=L.msg("saved; restart Strata to start the image encoder",
-                               "salvato; riavvia Strata per avviare l'encoder delle immagini"))
+                 message=L.msg("saved; restart Strata to load the new model", "salvato; riavvia Strata per caricare il "
+                               "nuovo modello") if "model" in changed else
+                 L.msg("saved; restart Strata to start the image encoder",
+                       "salvato; riavvia Strata per avviare l'encoder delle immagini"))
         return 200, {"status": "saved", "restart_needed": True, "changed": changed,
                      "backup": bak.name if bak else None, **out}
     threading.Thread(target=_reload, args=(svc, cfg, new, v, changed), daemon=True,
@@ -275,7 +435,12 @@ def _saved_form(svc) -> dict:
 
 def profiles(svc, req: dict | None = None) -> tuple[int, dict]:
     """GET (req None) or POST /loader/profiles: the load profiles, "Valori sicuri" first (built in)."""
-    safe = L.safe_profile(_saved_form(svc))
+    cfg = _cfg(svc)
+    try:
+        computed = safe_for(svc, cfg)[0] if cfg else None
+    except L.LoaderError:
+        computed = None
+    safe = L.safe_profile(_saved_form(svc), computed)
     try:
         items = L.load_store("profiles") if req is None else L.store_action("profiles", req, [safe])
     except L.LoaderError as e:

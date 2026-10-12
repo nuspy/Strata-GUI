@@ -3,11 +3,16 @@ app (desktop/StrataApp).  Every command prints one JSON object on stdout (Italia
 
   profiles
       the saved load profiles (data/loader/profiles.json; "Valori sicuri" built in) and the default one
-  resolve --base CFG [--profile NAME] [--port N] [--check-only]
-      the run config of a profile (the default one without --profile; --port overrides the profile's port): checked
-      like the Loader page (the form, then VRAM / RAM / commit with 15% of the RAM and of the commit limit kept free)
-      and written next to the base config as <base>.run-<port>.json.  Exit 0 fine, 1 unknown profile (the names are
-      listed), 2 does not fit (why), 3 invalid values or base config
+  resolve --base CFG [--profile NAME] [--port N] [--model SHARD1] [--check-only]
+      the run config of a profile (the default one without --profile; --port overrides the profile's port, --model
+      its model): checked like the Loader page (the form, the model ready, then VRAM / RAM / commit with 15% of the
+      RAM and of the commit limit kept free) and written next to the base config as <base>.run-<port>.json; "files"
+      lists what it needs on the disk.  Exit 0 fine, 1 unknown profile (the names are listed), 2 does not fit (why),
+      3 invalid values, a model that is not ready, or the base config
+  models [--base CFG] [--rescan]
+      the models folder and its models with their status for Strata (ready / prepare / incompatible and why)
+  models-dir [--set PATH]
+      the models folder (set: checked that it exists and can be read, then saved with the profiles)
   running [--ports 7232,7300]
       the Strata servers of this folder that answer: the pid files in logs/ (strata-orca*.pid) and a /health probe on
       their ports, on the given ports and on every profile's port
@@ -19,10 +24,12 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
 from serve import loader as L
+from serve import models as M
 from serve import runconfig
 
 ROOT = L.ROOT
@@ -40,15 +47,21 @@ def profiles_doc(base_cfg: dict | None = None) -> dict:
     items = [safe, *L.load_store("profiles")]
     return {"items": [{"id": x["id"], "name": x["name"], "builtin": bool(x.get("builtin")),
                        "port": (x.get("data") or {}).get("form", {}).get("port", 7232),
+                       "model": (x.get("data") or {}).get("form", {}).get("model") or saved.get("model", ""),
                        "summary": summary(x.get("data") or {})} for x in items],
             "default": L.default_id(), "_full": items}
 
 
+def model_label(path: str | None) -> str | None:
+    return M.display_name(path) if path else None
+
+
 def summary(data: dict) -> str:
-    """A profile in one line, as the page's dropdown shows it: "256K · q4_0 · spec 4 · VRAM ~25.5 GB · ~180 tok/s"."""
+    """A profile in one line, as the page's dropdown shows it:
+    "Qwen3.8-Flash-Next-Uncensored-IQ3_XXS · 256K · q4_0 · spec 4 · VRAM ~25.5 GB · ~180 tok/s"."""
     f, s = data.get("form") or {}, data.get("summary") or {}
     ctx = f.get("max_context")
-    bits = [f"{ctx // 1024}K" if isinstance(ctx, int) else None, f.get("kv"),
+    bits = [model_label(f.get("model")), f"{ctx // 1024}K" if isinstance(ctx, int) else None, f.get("kv"),
             (f"spec {f.get('spec')}" if f.get("mtp") else "senza MTP") if f else None,
             f"VRAM ~{s['vram_gib']:.1f} GB" if isinstance(s.get("vram_gib"), (int, float)) else None,
             f"~{s['decode']:.0f} tok/s" if isinstance(s.get("decode"), (int, float)) else None,
@@ -108,12 +121,55 @@ def running(ports: list[int]) -> list[dict]:
 
 def snapshot_now(gpu: int = 0) -> dict:
     free, total = L.nvml_vram(gpu)
-    return {"vram_total_mib": total, "vram_free_mib": free, "mem": L.memory_status(), "loaded": False}
+    return {"vram_total_mib": total, "vram_free_mib": free, "mem": L.memory_status(), "loaded": False,
+            "gpu_processes": L.nvml_processes(gpu)}
 
 
-def resolve(base: Path, profile: str | None, port: int | None, check_only: bool) -> tuple[int, dict]:
+def find_engine() -> str:
+    """The engine next to this folder: the newest build*/strata(.exe), else bin/, else the default build path."""
+    name = "strata.exe" if os.name == "nt" else "strata"
+    found = sorted(ROOT.glob(f"build*/{name}"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in [*found, ROOT / "bin" / name, ROOT / "engine" / name]:
+        if p.is_file():
+            return str(p)
+    return str(ROOT / "build" / name)
+
+
+def base_config(base: Path) -> dict:
+    """The base run config, or - on a PC that has none (a fresh clone) - a minimal one that the chosen model's
+    settings complete (serve/models.py engine_settings)."""
+    if base.is_file():
+        return runconfig.load(base)
+    return {"exe": find_engine(), "args": ["--expert-cache", "auto", "--prefill", "auto"], "cwd": str(ROOT),
+            "host": "127.0.0.1", "port": L.DEFAULT_PORT, "log": str(LOGS / "strata-engine.log"), "open_browser": False}
+
+
+def choose_model(model: str | None, prof: dict, named: bool, base_model: str) -> tuple[str | None, str]:
+    """The model to serve and why: --model > the profile's model (--config) > the default server model > the base
+    run config's model."""
+    if model:
+        return model, "--model"
+    pm = ((prof.get("data") or {}).get("form") or {}).get("model")
+    if named and pm and not prof.get("builtin"):
+        return pm, "profile"
+    dm = M.default_model()
+    if dm:
+        return dm, "default"
+    if pm and not prof.get("builtin"):
+        return pm, "profile"
+    return (base_model or None), "base"
+
+
+NO_MODEL = M.msg("no model to serve: pass --model \"<shard 1 of the GGUF, or its name>\", or choose one in the Loader "
+                 "(web page or StrataPannello.exe) and press \"Use as the default server model\"",
+                 "nessun modello da servire: passa --model \"<shard 1 del GGUF, o il suo nome>\", oppure scegline uno "
+                 "nel Loader (pagina web o StrataPannello.exe) e premi «Usa come modello predefinito per il server»")
+
+
+def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
+            model: str | None = None, vram_reserve_mib: int | None = None) -> tuple[int, dict]:
     try:
-        cfg = runconfig.load(base)
+        cfg = base_config(base)
     except (OSError, ValueError) as e:
         return 3, {"ok": False, "error": f"the base config cannot be read: {e}",
                    "error_it": f"non riesco a leggere la configurazione di base: {e}"}
@@ -124,20 +180,60 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool)
         return 1, {"ok": False, "profiles": names, "error": f"no load profile named {profile!r}",
                    "error_it": f"nessun profilo di carico si chiama {profile!r}. Profili disponibili: "
                                + ", ".join(names)}
-    form = dict((prof.get("data") or {}).get("form") or {})
-    if prof.get("builtin"):
-        form.update({k: v for k, v in L.form_from_config(cfg).items() if k in ("mtp_path", "mmproj")})
+    want, source = choose_model(model, prof, bool(profile), L.native_model(cfg))
+    if not want:
+        return 3, {"ok": False, "error": NO_MODEL["en"], "error_it": NO_MODEL["it"], "status": "no_model"}
+    model_id = M.resolve_model_arg(want) or want
+    rec = None
+    if not L.same_path(model_id, L.native_model(cfg)) or not base.is_file():
+        rec = M.find(model_id, L.native_model(cfg))
+        if rec is None:
+            return 3, {"ok": False, "status": "not_found",
+                       "error": f"model: {want} is neither a GGUF file nor a model of the models folder",
+                       "error_it": f"modello: {want} non è un file GGUF né un modello della cartella dei modelli"}
+        if rec["status"] == "incompatible":
+            return 3, {"ok": False, "status": "incompatible", "error": f"model: {rec['name']}: {rec['reason']['en']}",
+                       "error_it": f"modello: {rec['name']}: {rec['reason']['it']}"}
+        if rec["status"] == "prepare":
+            hint = f'Avvia-Strata.ps1 --model "{rec["id"]}" -Prepara'
+            return 4, {"ok": False, "status": "prepare", "model_file": rec["id"], "steps": rec["steps"],
+                       "error": f"model: {rec['name']} is not prepared yet ({rec['reason']['en']}). Prepare it in the "
+                                f"Loader (Prepare), or: {hint}",
+                       "error_it": f"modello: {rec['name']} non è ancora preparato ({rec['reason']['it']}). Preparalo "
+                                   f"nel Loader («Prepara»), oppure: {hint}"}
+    if rec is None:                                   # the base config's own model: its engine log's figures
+        mprof = L.model_profile(cfg.get("log"))
+        mtp_dir = L.form_from_config(cfg).get("mtp_path") or ""
+    else:
+        mprof = M.model_profile(rec)
+        mtp_dir = rec.get("mtp") or ""
+    snap = snapshot_now(int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0)
+    if prof.get("builtin"):                            # "Valori sicuri": computed for this PC and this model now
+        from serve import hardware   # noqa: PLC0415
+        saved = L.form_from_config(cfg)
+        form, _ = L.safe_values(mprof, snap, hardware.cpu_cores(), mtp_dir, model_id,
+                                (rec or {}).get("projectors", [""])[0] if rec else saved.get("mmproj", ""),
+                                port=L.DEFAULT_PORT)
+    else:
+        form = dict((prof.get("data") or {}).get("form") or {})
+    form["model"] = model_id
     if port is not None:
         form["port"] = port
+    if vram_reserve_mib is not None:
+        form["vram_reserve_mib"] = vram_reserve_mib
     try:
         v = L.validate(form)
-        new, _ = L.apply_form(cfg, v)
+        new, _ = L.apply_form(cfg, v, M.engine_settings(rec) if rec else None)
+        v = L.form_from_config(new)                    # what the run config now says (the model's MTP runtime)
+        v = L.validate({**v, "port": form["port"] if form.get("port") else v["port"]})
     except L.LoaderError as e:
         return 3, {"ok": False, "error": str(e), "error_it": f"{e.field}: {e.it}"}
-    p = L.plan(v, L.model_profile(new.get("log") or cfg.get("log")), snapshot_now(int(cfg.get("gpu") or 0)
-                                                                                if str(cfg.get("gpu") or 0).isdigit() else 0))
+    p = L.plan(v, mprof, snap)
     out = {"ok": p["fits"], "profile": prof["name"], "profile_id": prof["id"], "port": v["port"],
-           "model": cfg.get("model_name"), "pid_file": str(pid_file(v["port"])),
+           "model_source": source, "vram_reserve_mib": v["vram_reserve_mib"],
+           "model": new.get("model_name"), "model_file": L.native_model(new),
+           "model_label": model_label(L.native_model(new)), "files": M.check_files(new),
+           "pid_file": str(pid_file(v["port"])),
            "problems": [x["en"] for x in p["problems"]], "problems_it": [x["it"] for x in p["problems"]],
            "warnings_it": [x["it"] for x in p["warnings"]],
            "summary_it": (f"VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} esperti), "
@@ -150,10 +246,40 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool)
     if v["port"] != 7232 and new.get("log"):           # two servers must not write one engine log
         lp = Path(new["log"])
         new["log"] = str(lp.with_name(f"{lp.stem}-{v['port']}{lp.suffix}"))
-    target = base.with_name(f"{base.stem}.run-{v['port']}.json")
+    new["port"] = v["port"]
+    target = base.with_name(f"{base.stem if base.is_file() else 'strata'}.run-{v['port']}.json")
     target.write_text(json.dumps(new, indent=1), encoding="utf-8")
     out["config"] = str(target)
     return 0, out
+
+
+def prepare(model: str, dry: bool = False) -> int:
+    """Avvia-Strata.ps1 -Prepara: the model's preparation (serve/models.py) in this window, its log printed as it
+    goes; the last line is a JSON object.  Exit 0 prepared, 1 failed or cancelled, 3 refused (why)."""
+    mid = M.resolve_model_arg(model) or model
+    if dry:
+        os.environ["STRATA_PREPARE_DRY"] = "1"
+    code, body = M.start_prepare(mid)
+    if code != 202:
+        err = body.get("error") or {}
+        print(json.dumps({"ok": False, "error": err.get("message"), "error_it": err.get("message_it")},
+                         ensure_ascii=False))
+        return 3
+    shown = 0
+    while True:
+        j = M.job_state()
+        with M._job_lock:
+            lines, total = list(M._job.get("log") or []), M._job.get("log_n", 0)
+        for line in lines[len(lines) - min(len(lines), total - shown):]:
+            print("    " + line, flush=True)
+        shown = total
+        if j["phase"] != "running":
+            break
+        time.sleep(0.5)
+    ok = j["phase"] == "done"
+    print(json.dumps({"ok": ok, "phase": j["phase"], "message": j["message"]["en"], "message_it": j["message"]["it"],
+                      "result": j.get("result")}, ensure_ascii=False))
+    return 0 if ok else 1
 
 
 def main(argv=None) -> int:
@@ -166,9 +292,59 @@ def main(argv=None) -> int:
     r.add_argument("--profile")
     r.add_argument("--port", type=int)
     r.add_argument("--check-only", action="store_true")
+    r.add_argument("--model")
+    r.add_argument("--vram-reserve-mib", type=int)
     rn = sub.add_parser("running")
     rn.add_argument("--ports", default="")
+    ms = sub.add_parser("models")
+    ms.add_argument("--base")
+    ms.add_argument("--rescan", action="store_true")
+    ms.add_argument("--find")
+    md = sub.add_parser("models-dir")
+    md.add_argument("--set")
+    dm = sub.add_parser("default-model")
+    dm.add_argument("--set")
+    dm.add_argument("--clear", action="store_true")
+    pr = sub.add_parser("prepare")
+    pr.add_argument("--model", required=True)
+    pr.add_argument("--dry", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "default-model":
+        if a.clear or a.set is not None:
+            got, err = M.set_default_model(None if a.clear else a.set)
+            print(json.dumps({"ok": err is None, "model": got if not a.clear else None,
+                              "error": (err or {}).get("en"), "error_it": (err or {}).get("it")}, ensure_ascii=False))
+            return 0 if err is None else 3
+        d = M.default_model()
+        print(json.dumps({"ok": True, "model": d, "label": model_label(d)}, ensure_ascii=False))
+        return 0
+    if a.cmd == "prepare":
+        return prepare(a.model, a.dry)
+    if a.cmd == "models-dir":
+        if a.set is not None:
+            p, err = M.set_models_dir(a.set)
+            print(json.dumps({"ok": err is None, "dir": p or M.models_dir(), "error": (err or {}).get("en"),
+                              "error_it": (err or {}).get("it"), "suggestions": M.suggestions()}, ensure_ascii=False))
+            return 0 if err is None else 3
+        d = M.models_dir()
+        ok, err = M.check_dir(d) if d else (None, None)
+        print(json.dumps({"ok": bool(ok), "dir": d, "set": bool(d), "error": (err or {}).get("en"),
+                          "error_it": (err or {}).get("it"), "suggestions": M.suggestions()}, ensure_ascii=False))
+        return 0
+    if a.cmd == "models":
+        cfg = runconfig.load(a.base) if a.base and Path(a.base).is_file() else None
+        lst = M.listing(L.native_model(cfg) if cfg else None, force=a.rescan)
+        keep = ("id", "name", "file", "publisher", "quant", "experts_quant", "size_gb", "shards", "status", "reason",
+                "pack", "mtp", "current", "arch", "slug", "license", "steps", "arena_mib", "n_expert")
+        if a.find is not None:
+            mid = M.resolve_model_arg(a.find)
+            rec = M.find(mid) if mid else None
+            print(json.dumps({"found": bool(rec), "model": {k: rec.get(k) for k in keep} if rec else None},
+                             ensure_ascii=False))
+            return 0 if rec else 1
+        print(json.dumps({**{k: lst.get(k) for k in ("dir", "dir_set", "dir_ok", "dir_error", "suggestions", "counts")},
+                          "models": [{k: r.get(k) for k in keep} for r in lst["models"]]}, ensure_ascii=False))
+        return 0
     if a.cmd == "profiles":
         cfg = runconfig.load(a.base) if a.base else None
         doc = profiles_doc(cfg)
@@ -179,7 +355,7 @@ def main(argv=None) -> int:
         if a.port is not None and not 1 <= a.port <= 65535:
             print(json.dumps({"ok": False, "error": "port: 1-65535", "error_it": "porta: da 1 a 65535"}))
             return 3
-        code, out = resolve(Path(a.base), a.profile, a.port, a.check_only)
+        code, out = resolve(Path(a.base), a.profile, a.port, a.check_only, a.model, a.vram_reserve_mib)
         print(json.dumps(out, ensure_ascii=False))
         return code
     ports = {7232}

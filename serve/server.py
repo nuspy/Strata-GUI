@@ -4958,13 +4958,17 @@ def make_handler(svc: Service):
                 if self._authorized():
                     self._config_get()
                 return
-            if path in ("/loader", "/loader/status", "/loader/profiles"):   # the Loader view (serve/loader_api.py):
-                if self._authorized() and self._loopback():                   # this PC only
+            if path in ("/loader", "/loader/status", "/loader/profiles", "/loader/models", "/loader/models/job"):
+                if self._authorized() and self._loopback():   # the Loader view (serve/loader_api.py): this PC only
                     from serve import loader_api
                     if path == "/loader":
                         self._json(*loader_api.view(svc))
                     elif path == "/loader/profiles":
                         self._json(*loader_api.profiles(svc))
+                    elif path == "/loader/models":
+                        self._json(*loader_api.models_view(svc))
+                    elif path == "/loader/models/job":
+                        self._json(200, loader_api.models_job())
                     else:
                         self._json(200, loader_api.status(svc))
                 return
@@ -5063,8 +5067,8 @@ def make_handler(svc: Service):
             if path == "/config":
                 self._config_post()
                 return
-            if path in ("/loader/predict", "/loader/apply", "/loader/calibrate", "/loader/profiles", "/presets",
-                        "/chat/fit"):
+            if path in ("/loader/predict", "/loader/apply", "/loader/calibrate", "/loader/profiles", "/loader/models",
+                        "/loader/safe", "/presets", "/chat/fit"):
                 self._loader_post(path)
                 return
             if path in ("/unload", "/load") and not self._control_body():
@@ -5357,6 +5361,12 @@ def make_handler(svc: Service):
                 return
             if path == "/loader/profiles":
                 self._json(*loader_api.profiles(svc, req))
+                return
+            if path == "/loader/models":
+                self._json(*loader_api.models_post(svc, req))
+                return
+            if path == "/loader/safe":
+                self._json(*loader_api.safe_post(svc, req))
                 return
             if path == "/loader/calibrate":
                 self._json(*loader_api.start_calibration(svc))

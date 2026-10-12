@@ -34,6 +34,8 @@ import json
 import math
 import os
 import re
+import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -92,40 +94,17 @@ SEED_CALIBRATION = {
     "expert_slots": 8334, "expert_cache_mib": 17294,
 }
 
-# The "Ripristina valori sicuri" set: what was found safe on this PC on 2026-10-12, each with why.
+# "Valori sicuri" are computed for the PC and the model (safe_values below: the free RAM, VRAM and commit, the CPU's
+# cores, the model's arena and MTP runtime).  A documented example: on the PC the Loader was written on (i9-14900K,
+# 8 P-cores + 16 E-cores, RTX 5090 32 GB, 128 GB RAM, 144 GB commit limit) with OrcaRouter IQ3_XXS on 2026-10-12 they
+# came to these values; the tests check that safe_values reproduces them from that PC's figures.
 SAFE_DEFAULTS = {
     "kv": "q4_0", "max_context": 262144, "kv_resident": 0, "prefill": "auto", "mtp": True, "spec": 4,
     "spec_min_p": 0.5, "expert_cache": "auto", "vram_reserve_mib": 6144, "ple_ram": "auto", "pool_workers": 15,
     "parallel": 1, "vision": False, "port": 7232,
 }
-SAFE_WHY = {
-    "max_context": ("The model's whole trained context: 262,144 tokens.",
-                    "Tutto il contesto per cui il modello è addestrato: 262.144 token."),
-    "kv": ("4-bit KV: about 1.9 GB of VRAM at 262K instead of 3.5 GB with 8-bit, so more experts stay on the GPU.",
-           "KV a 4 bit: circa 1,9 GB di VRAM a 262K invece dei 3,5 GB a 8 bit, così più esperti restano sulla GPU."),
-    "kv_resident": ("The whole KV in VRAM (no streaming to RAM): it fits at 4 bits and keeps the RAM for the experts.",
-                    "Tutto il KV in VRAM (niente streaming in RAM): a 4 bit ci sta e lascia la RAM agli esperti."),
-    "prefill": ("auto: the largest prompt chunk (up to 8,192 tokens) whose buffers the expert cache can lend.",
-                "auto: il blocco di prompt più grande (fino a 8.192 token) i cui buffer la cache degli esperti può prestare."),
-    "mtp": ("Orca's own MTP draft layer (mtp/rt-orca): it proposes tokens the model checks in one pass.",
-            "Il livello di bozza MTP di Orca (mtp/rt-orca): propone token che il modello verifica in un solo passaggio."),
-    "spec": ("A verify window of 4 tokens: 61% of the drafts accepted here, 188 tok/s.",
-             "Finestra di verifica di 4 token: qui accettato il 61% delle bozze, 188 tok/s."),
-    "spec_min_p": ("The draft layer extends a window only when it is at least 50% sure.",
-                   "La bozza allunga la finestra solo se è sicura almeno al 50%."),
-    "expert_cache": ("auto: every MiB of VRAM the rest leaves (minus the reserve) holds experts: 98.4% hits here.",
-                     "auto: ogni MiB di VRAM lasciato libero dal resto (meno la riserva) tiene esperti: qui 98,4% di centri."),
-    "vram_reserve_mib": ("6 GiB of VRAM left free for the desktop, the browser and the captured graphs.",
-                         "6 GiB di VRAM lasciati liberi per desktop, browser e grafi catturati."),
-    "ple_ram": ("auto: the n-gram table in RAM only as far as 15% of the RAM and of the commit stay free.",
-                "auto: la tabella n-gram in RAM solo finché resta libero il 15% della RAM e del commit."),
-    "pool_workers": ("15 CPU pool workers on the P-cores' threads and E-cores, the host thread on its own core.",
-                     "15 worker della CPU sui thread dei P-core e sugli E-core, il thread principale su un core suo."),
-    "parallel": ("One request at a time: every slot would need its own KV cache.",
-                 "Una richiesta alla volta: ogni slot vorrebbe la sua cache KV."),
-    "vision": ("Off: the image encoder (strata-vision.exe) is not built on this PC.",
-               "Spenta: l'encoder delle immagini (strata-vision.exe) non è compilato su questo PC."),
-}
+SAFE_CONTEXTS = (262144, 131072, 65536, 32768, 16384, 8192)
+DEFAULT_PORT = 7232                  # this fork's default port
 
 
 def msg(en: str, it: str) -> dict:
@@ -180,6 +159,15 @@ def native_dir(cfg: dict) -> Path | None:
     return Path(n).parent if n else None
 
 
+def native_model(cfg: dict) -> str:
+    """The run config's model: its --native shard 1 as an absolute path ("" without one)."""
+    n = _arg([str(x) for x in (cfg.get("args") or [])], "--native")
+    if not n:
+        return ""
+    p = Path(n)
+    return str(p if p.is_absolute() else Path(cfg.get("cwd") or ROOT) / p)
+
+
 def default_mmproj(cfg: dict) -> str:
     v = cfg.get("vision")
     if isinstance(v, dict) and v.get("mmproj"):
@@ -219,12 +207,13 @@ def form_from_config(cfg: dict) -> dict:
     spec = _arg(a, "--spec")
     smp = _arg(a, "--spec-min-p")
     return {
+        "model": native_model(cfg),
         "kv": _arg(a, "--kv") or "fp16",
         "max_context": int(_arg(a, "--max-context") or 4096),
         "kv_resident": int(_arg(a, "--kv-resident") or 0),
         "prefill": _arg(a, "--prefill") or "off",
         "mtp": "--mtp" in a,
-        "mtp_path": _arg(a, "--mtp") or ("mtp/rt-orca" if (ROOT / "mtp" / "rt-orca").is_dir() else ""),
+        "mtp_path": _arg(a, "--mtp") or "",
         "spec": int(spec) if spec and spec.isdigit() else (4 if "--mtp" in a else 0),
         "spec_min_p": float(smp) if smp else 0.5,
         "expert_cache": "auto" if ec == "auto" else int(ec) if ec and ec.isdigit() else 0,
@@ -256,6 +245,10 @@ def validate(form: dict, cpus: int | None = None) -> dict:
         raise LoaderError("form", "send the form as a JSON object", "invia il modulo come oggetto JSON")
     f = dict(form)
     out = {}
+    model = f.get("model") or ""
+    if not isinstance(model, str) or len(model) > 1024:
+        raise LoaderError("model", "the model's shard 1 as a path", "lo shard 1 del modello come percorso")
+    out["model"] = model.strip()
     kv = f.get("kv")
     if kv not in KV_FORMATS:
         raise LoaderError("kv", f"one of {', '.join(KV_FORMATS)}, not {kv!r}",
@@ -327,12 +320,34 @@ def validate(form: dict, cpus: int | None = None) -> dict:
     return out
 
 
-def apply_form(cfg: dict, form: dict) -> tuple[dict, list[str]]:
+def same_path(a, b) -> bool:
+    return bool(a) and bool(b) and os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+
+
+def apply_form(cfg: dict, form: dict, model: dict | None = None) -> tuple[dict, list[str]]:
     """The run config with the (validated) form's engine flags written into "args"; every other key stays.  Returns
-    the new config and the flags that changed."""
+    the new config and the flags that changed.  `model` (serve/models.py engine_settings) is the form's model when
+    it is not the run config's: its --pack, --native, --ple-gguf, --expert-profile, MTP runtime, tokenizer and served
+    name replace the config's."""
     new = json.loads(json.dumps(cfg))
     a = [str(x) for x in (new.get("args") or [])]
     before = list(a)
+    model_changed = bool(model) and not same_path(model["native"], native_model(cfg))
+    if model_changed:
+        form = dict(form)
+        a = _set_arg(a, "--pack", model["pack"])
+        a = _set_arg(a, "--native", model["native"])
+        a = _set_arg(a, "--ple-gguf", model.get("ple_gguf"))
+        if model.get("expert_profile"):
+            a = _set_arg(a, "--expert-profile", model["expert_profile"])
+        if model.get("mtp"):
+            form["mtp_path"] = model["mtp"]
+        else:
+            form["mtp"] = False
+        if form.get("vision") and not form.get("mmproj"):
+            form["mmproj"] = model.get("mmproj") or ""
+        new["tokenizer"] = model["tokenizer"]
+        new["model_name"] = model["model_name"]
     a = _set_arg(a, "--kv", form["kv"])
     a = _set_arg(a, "--max-context", form["max_context"])
     a = _set_arg(a, "--kv-resident", form["kv_resident"] or None)
@@ -381,6 +396,8 @@ def apply_form(cfg: dict, form: dict) -> tuple[dict, list[str]]:
             changed.append(key)
     if bool(cfg.get("vision")) != bool(new.get("vision")):
         changed.append("vision")
+    if model_changed:
+        changed.append("model")
     return new, changed
 
 
@@ -497,6 +514,72 @@ def nvml_vram(index: int = 0) -> tuple[int | None, int | None]:
         return None, None
 
 
+def nvml_processes(index: int = 0, skip=()) -> list[dict] | None:
+    """The processes using the GPU (NVML compute and graphics lists): pid, name, MiB (None where the driver does not
+    say, as on Windows' WDDM); None when NVML cannot be read (no NVIDIA driver, another GPU)."""
+    try:
+        from serve.telemetry import _Nvml
+        nv = _Nvml(index)
+        if not nv.ok():
+            return None
+
+        class Proc(ctypes.Structure):
+            _fields_ = [("pid", ctypes.c_uint), ("used", ctypes.c_ulonglong), ("gi", ctypes.c_uint), ("ci", ctypes.c_uint)]
+        found: dict = {}
+        for kind in ("Compute", "Graphics"):
+            fn = next((getattr(nv.lib, f"nvmlDeviceGet{kind}RunningProcesses{v}", None) for v in ("_v3", "_v2")
+                       if getattr(nv.lib, f"nvmlDeviceGet{kind}RunningProcesses{v}", None) is not None), None)
+            if fn is None:
+                continue
+            n = ctypes.c_uint(0)
+            fn(nv.dev, ctypes.byref(n), None)
+            if not n.value:
+                continue
+            cap = ctypes.c_uint(n.value + 8)
+            arr = (Proc * cap.value)()
+            if fn(nv.dev, ctypes.byref(cap), arr) != 0:
+                continue
+            for p in arr[:cap.value]:
+                used = None if p.used >= (1 << 63) else int(p.used >> 20)
+                if p.pid in skip:
+                    continue
+                prev = found.get(p.pid)
+                found[p.pid] = {"pid": int(p.pid), "mib": used if prev is None else max(used or 0, prev["mib"] or 0) or None}
+        try:
+            import psutil
+            for p in found.values():
+                try:
+                    p["name"] = psutil.Process(p["pid"]).name()
+                except Exception:  # noqa: BLE001 - gone, or not ours to read
+                    p["name"] = f"PID {p['pid']}"
+        except ImportError:
+            for p in found.values():
+                p["name"] = f"PID {p['pid']}"
+        return sorted(found.values(), key=lambda p: -(p["mib"] or 0))
+    except Exception:  # noqa: BLE001 - no NVIDIA driver
+        return None
+
+
+RESERVE_MIN_MIB = 1024               # below this the desktop and the driver may run out of VRAM
+RESERVE_MIN_SHARED_MIB = 1536        # ... and this much when other programs use the GPU
+
+
+def reserve_warnings(form: dict, procs: list[dict] | None) -> list[dict]:
+    """Warnings about the VRAM left free: below 1 GiB, or below 1.5 GiB while other programs use the GPU."""
+    r = form["vram_reserve_mib"]
+    out = []
+    if r < RESERVE_MIN_MIB:
+        out.append(msg(f"only {r / 1024:.2f} GiB of VRAM left free: below 1 GiB the desktop and the driver may run out "
+                       "(stutters, or the engine stops on an allocation)",
+                       f"solo {r / 1024:.2f} GiB di VRAM lasciati liberi: sotto 1 GiB desktop e driver possono restare "
+                       "senza (scatti, o il motore si ferma su un'allocazione)"))
+    elif procs and r < RESERVE_MIN_SHARED_MIB:
+        names = ", ".join(dict.fromkeys(p["name"] for p in procs[:4]))
+        out.append(msg(f"other programs use the GPU ({names}): keep at least 1.5 GiB of VRAM free for them",
+                       f"altri programmi usano la GPU ({names}): lascia libero almeno 1,5 GiB di VRAM per loro"))
+    return out
+
+
 def process_memory(pid: int | None) -> dict:
     """The engine process's private bytes (what it charges to the commit) and working set, in bytes."""
     if not pid:
@@ -605,11 +688,13 @@ def plan(form: dict, prof: dict, snap: dict) -> dict:
     priv = (snap.get("engine_private") or 0) if loaded else 0
     ram_avail = None if total_phys is None else (mem["avail_phys"] + ws) / MIB
     commit_avail = None if mem.get("commit_limit") is None else (mem["commit_avail"] + priv) / MIB
-    # --ple-ram: the engine's own room (15% of the physical RAM kept free, in the RAM and in the commit headroom)
+    # --ple-ram: the engine's own room (ple_ram.cpp: 15% of the physical RAM kept free in the RAM, and in the commit
+    # headroom the larger of that and 15% of the commit limit)
     ple_kind, ple_bytes, lowered = "off", 0, False
     if total_phys is not None:
         keep = total_phys * RESERVE_FRAC / MIB
-        room = min(ram_avail - ram_fixed - keep, commit_avail - ram_fixed - vram_engine - keep) * MIB
+        keep_c = max(keep, (mem.get("commit_limit") or 0) * RESERVE_FRAC / MIB)
+        room = min(ram_avail - ram_fixed - keep, commit_avail - ram_fixed - vram_engine - keep_c) * MIB
         ple_kind, ple_bytes, lowered = ple_choice(form["ple_ram"], ple_full_bytes(prof), max(0.0, room))
         if lowered:
             warnings.append(msg(f"--ple-ram {form['ple_ram']} does not fit: the engine would lower it to "
@@ -668,6 +753,136 @@ def plan(form: dict, prof: dict, snap: dict) -> dict:
                   "engine_private_mib": r(priv / MIB) if loaded else None,
                   "reserve_frac": RESERVE_FRAC, "profile_sources": prof.get("sources", {})},
     }
+
+
+# ------------------------------------------------------------------------------------------------ safe values
+def vram_reserve_for(total_mib) -> int:
+    """The VRAM a safe plan leaves free: about 3/16 of the card (the desktop, the browser, the captured graphs),
+    rounded to 512 MiB and kept within 1-6 GiB; 1.5 GiB when the card's size cannot be read."""
+    if not total_mib:
+        return 1536
+    return int(min(6144, max(1024, round(total_mib * 0.1875 / 512) * 512)))
+
+
+def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: str = "", mmproj: str = "",
+                model_name: str = "", port: int = DEFAULT_PORT) -> tuple[dict, dict]:
+    """("Valori sicuri" as a validated form, why each value) for this PC (`snap`: the free VRAM, RAM and commit, as
+    plan() reads them; `cores`: (P, E) of a hybrid CPU) and this model (`prof`: its arena, slots, n-gram rows;
+    `mtp_path`: its MTP runtime, "" without one).  The rules: 4-bit KV all in VRAM, the experts take every MiB of VRAM
+    the rest leaves less a reserve sized to the card, the longest context of SAFE_CONTEXTS whose plan fits the owner's
+    rules (15% of the RAM and of the commit limit free, the page file never counted on) with at least 1 GiB of experts
+    on the GPU, MTP with a 4-token window when the model has a draft runtime, the n-gram table in the RAM that is left
+    (auto), and on a hybrid CPU setup.py's pool size."""
+    from serve import hardware   # noqa: PLC0415
+    total = snap.get("vram_total_mib")
+    reserve = vram_reserve_for(total)
+    shared = bool(snap.get("gpu_processes")) and reserve < RESERVE_MIN_SHARED_MIB
+    if shared:                                         # other programs on the GPU: at least 1.5 GiB for them
+        reserve = RESERVE_MIN_SHARED_MIB
+    workers = hardware.hybrid_pool_workers(cores) or 0
+    base = {"model": model, "kv": "q4_0", "kv_resident": 0, "prefill": "auto", "mtp": bool(mtp_path), "mtp_path": mtp_path,
+            "spec": 4, "spec_min_p": 0.5, "expert_cache": "auto", "vram_reserve_mib": reserve, "ple_ram": "auto",
+            "pool_workers": workers, "parallel": 1, "conversation_cache_mib": 0, "port": port, "vision": False,
+            "mmproj": mmproj}
+    chosen, chosen_plan, refused = None, None, None
+    for ctx in SAFE_CONTEXTS:
+        form = validate({**base, "max_context": ctx})
+        p = plan(form, prof, snap)
+        enough = snap.get("vram_free_mib") is None or p["vram"]["expert_cache_mib"] >= MIN_EXPERT_CACHE_MIB
+        if p["fits"] and enough:
+            chosen, chosen_plan = form, p
+            break
+        if refused is None:
+            refused = p
+    fits = chosen is not None
+    if chosen is None:                                  # nothing fits now: the smallest, said so
+        chosen = validate({**base, "max_context": SAFE_CONTEXTS[-1]})
+        chosen_plan = plan(chosen, prof, snap)
+    ctx = chosen["max_context"]
+    p = chosen_plan
+    why = {}
+    if model_name:
+        why["model"] = msg(f"{model_name}: the model these values are computed for.",
+                           f"{model_name}: il modello per cui sono calcolati questi valori.")
+    if not fits:
+        why["max_context"] = msg(f"Even {ctx:,} tokens do not fit this PC now: " +
+                                 "; ".join(x["en"] for x in p["problems"]) + ".",
+                                 f"Neanche {ctx:,} token entrano ora in questo PC: " +
+                                 "; ".join(x["it"] for x in p["problems"]) + ".")
+    elif ctx == SAFE_CONTEXTS[0]:
+        why["max_context"] = msg(f"The model's whole trained context, {ctx:,} tokens: it fits this PC now.",
+                                 f"Tutto il contesto per cui il modello è addestrato, {ctx:,} token: ora entra in "
+                                 "questo PC.")
+    else:
+        bigger = SAFE_CONTEXTS[SAFE_CONTEXTS.index(ctx) - 1]
+        why["max_context"] = msg(f"The longest context that fits this PC now: {ctx:,} tokens ({bigger:,} would not "
+                                 "keep 15% of the RAM and of the commit free, or would leave less than 1 GiB of experts "
+                                 "on the GPU).",
+                                 f"Il contesto più lungo che ora entra in questo PC: {ctx:,} token ({bigger:,} non "
+                                 "lascerebbe libero il 15% della RAM e del commit, o lascerebbe meno di 1 GiB di "
+                                 "esperti sulla GPU).")
+    kv_v, _ = kv_mib(chosen)
+    why["kv"] = msg(f"4-bit KV, the fewest bytes per token: {kv_v / 1024:.1f} GiB of VRAM at this context, so more "
+                    "experts stay on the GPU.",
+                    f"KV a 4 bit, il minor numero di byte per token: {kv_v / 1024:.1f} GiB di VRAM a questo contesto, "
+                    "così più esperti restano sulla GPU.")
+    why["kv_resident"] = msg("The whole KV in VRAM (no streaming to RAM): the RAM stays for the experts.",
+                             "Tutto il KV in VRAM (niente streaming in RAM): la RAM resta agli esperti.")
+    why["prefill"] = msg("auto: the largest prompt chunk (up to 8,192 tokens) whose buffers the expert cache can lend.",
+                         "auto: il blocco di prompt più grande (fino a 8.192 token) i cui buffer la cache degli esperti "
+                         "può prestare.")
+    if mtp_path:
+        why["mtp"] = msg(f"The model's MTP draft runtime ({mtp_path}) proposes tokens the model checks in one pass.",
+                         f"Il runtime della bozza MTP del modello ({mtp_path}) propone token che il modello verifica in "
+                         "un solo passaggio.")
+        why["spec"] = msg("A verify window of 4 tokens, the window the speed measurements were made with.",
+                          "Una finestra di verifica di 4 token, quella con cui sono state fatte le misure di velocità.")
+        why["spec_min_p"] = msg("The draft extends a window only when it is at least 50% sure.",
+                                "La bozza allunga la finestra solo se è sicura almeno al 50%.")
+    else:
+        why["mtp"] = msg("Off: this model has no MTP draft runtime yet (Prepare builds it).",
+                         "Spenta: questo modello non ha ancora un runtime della bozza MTP («Prepara» lo crea).")
+    v = p["vram"]
+    why["expert_cache"] = (msg(f"auto: the VRAM the rest leaves, less the reserve: ~{v['expert_cache_mib'] / 1024:.1f} "
+                               f"GiB, {v['expert_slots']:,} experts on the GPU now.",
+                               f"auto: la VRAM lasciata dal resto, meno la riserva: ~{v['expert_cache_mib'] / 1024:.1f} "
+                               f"GiB, ora {v['expert_slots']:,} esperti sulla GPU.")
+                           if snap.get("vram_free_mib") is not None else
+                           msg("auto: the engine takes the VRAM the rest leaves (the free VRAM could not be read here).",
+                               "auto: il motore prende la VRAM lasciata dal resto (qui la VRAM libera non si legge)."))
+    why["vram_reserve_mib"] = (msg(f"{reserve / 1024:.1f} GiB of this {total / 1024:.0f} GiB card left free for the "
+                                   "desktop, the browser and the captured graphs (about 3/16 of the card, 1-6 GiB).",
+                                   f"{reserve / 1024:.1f} GiB di questa scheda da {total / 1024:.0f} GiB lasciati liberi "
+                                   "per desktop, browser e grafi catturati (circa 3/16 della scheda, da 1 a 6 GiB).")
+                               if total else
+                               msg("The card's size could not be read (no NVIDIA driver, or another GPU): 1.5 GiB left "
+                                   "free.", "La dimensione della scheda non si legge (nessun driver NVIDIA, o un'altra "
+                                   "GPU): 1,5 GiB lasciati liberi."))
+    pk = p["ple"]
+    what_en = ("the whole table" if pk["kind"] == "full" else f"a {pk['mib'] / 1024:g} GiB row cache"
+               if pk["kind"] == "cache" else "none of it (read from the disk)")
+    what_it = ("tutta la tabella" if pk["kind"] == "full" else f"una cache di righe da {pk['mib'] / 1024:g} GiB"
+               if pk["kind"] == "cache" else "niente (letta dal disco)")
+    why["ple_ram"] = msg(f"auto: the n-gram table in the RAM that is left with 15% of the RAM and of the commit free - "
+                         f"now {what_en}.",
+                         f"auto: la tabella n-gram nella RAM che resta lasciando libero il 15% della RAM e del commit "
+                         f"- ora {what_it}.")
+    if workers:
+        pc, ec = cores
+        why["pool_workers"] = msg(f"{workers} CPU workers: the {pc} performance cores less the host thread's, and half of "
+                                  f"the {ec} efficiency cores (an efficiency core is ~2.2x slower on experts).",
+                                  f"{workers} worker della CPU: i {pc} core ad alte prestazioni meno quello del thread "
+                                  f"principale, e metà dei {ec} core efficienti (un core efficiente è ~2,2 volte più "
+                                  "lento sugli esperti).")
+    else:
+        why["pool_workers"] = msg("0: the engine's own count, one worker per physical core but the host thread's.",
+                                  "0: il numero scelto dal motore, un worker per core fisico meno quello del thread "
+                                  "principale.")
+    why["parallel"] = msg("One request at a time: every slot would need its own KV cache.",
+                          "Una richiesta alla volta: ogni slot vorrebbe la sua cache KV.")
+    why["vision"] = msg("Off: turn it on under Images when the image encoder is built.",
+                        "Spenta: si accende in Immagini quando l'encoder delle immagini è compilato.")
+    return chosen, why
 
 
 # ------------------------------------------------------------------------------------------------ the speed model
@@ -773,8 +988,45 @@ def predict_speed(form: dict, plan_out: dict, prof: dict, cal: dict | None, mode
 
 
 # ------------------------------------------------------------------------------------------------ calibration file
+LEGACY_DATA = ROOT / "data" / "loader"     # before 2026-10-12 the per-user files lived in the engine's folder
+
+
+def user_data_dir() -> Path:
+    """The per-user folder of the Loader's files (the models folder setting, load profiles, Chat presets,
+    calibrations, the scan cache): $STRATA_LOADER_DATA, else %APPDATA%\\StrataPannello on Windows,
+    ~/Library/Application Support/Strata on macOS, $XDG_DATA_HOME/strata (~/.local/share/strata) elsewhere - never
+    inside the repository.  Files left in the old data/loader of the engine's folder are copied over once."""
+    env = os.environ.get("STRATA_LOADER_DATA")
+    if env:
+        return Path(env)
+    if os.name == "nt":
+        d = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "StrataPannello"
+    elif sys.platform == "darwin":
+        d = Path.home() / "Library" / "Application Support" / "Strata"
+    else:
+        d = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "strata"
+    _migrate(d)
+    return d
+
+
+_migrated = set()
+
+
+def _migrate(d: Path) -> None:
+    if d in _migrated:
+        return
+    _migrated.add(d)
+    try:
+        if LEGACY_DATA.is_dir() and not d.exists():
+            d.mkdir(parents=True, exist_ok=True)
+            for f in LEGACY_DATA.glob("*.json"):
+                shutil.copy2(f, d / f.name)
+    except OSError:
+        pass
+
+
 def calibration_path() -> Path:
-    return Path(os.environ.get("STRATA_LOADER_DATA") or (ROOT / "data" / "loader")) / "calibration.json"
+    return user_data_dir() / "calibration.json"
 
 
 def load_calibrations(path: Path | None = None) -> dict:
@@ -892,7 +1144,8 @@ def store_action(kind: str, req: dict, builtin: list[dict] | None = None) -> lis
         if kind == "profiles":
             form = validate(data.get("form") if isinstance(data, dict) else None)
             summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
-            return {"form": form, "summary": {k: summary.get(k) for k in ("vram_gib", "decode", "fits") if k in summary}}
+            return {"form": form, "summary": {k: summary.get(k) for k in ("vram_gib", "decode", "fits", "model_name")
+                                              if k in summary}}
         return _clean_preset(data)
 
     if action == "save":
@@ -938,9 +1191,12 @@ def store_action(kind: str, req: dict, builtin: list[dict] | None = None) -> lis
     return items
 
 
-def safe_profile(saved_form: dict) -> dict:
-    form = {**SAFE_DEFAULTS, "mtp_path": saved_form.get("mtp_path") or "mtp/rt-orca",
-            "mmproj": saved_form.get("mmproj", ""), "conversation_cache_mib": 0}
+def safe_profile(saved_form: dict, computed: dict | None = None) -> dict:
+    """"Valori sicuri", the built-in load profile: `computed` (safe_values for this PC and the run config's model),
+    else the documented example SAFE_DEFAULTS on the run config's model."""
+    form = dict(computed) if computed else {
+        **SAFE_DEFAULTS, "mtp_path": saved_form.get("mtp_path") or "", "mtp": bool(saved_form.get("mtp_path")),
+        "mmproj": saved_form.get("mmproj", ""), "conversation_cache_mib": 0, "model": saved_form.get("model", "")}
     return {"id": SAFE_PROFILE_ID, "name": "Valori sicuri", "builtin": True, "data": {"form": form, "summary": {}}}
 
 

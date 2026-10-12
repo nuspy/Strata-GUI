@@ -131,19 +131,19 @@ strata serve: PCIe share: the CPU pool takes 91 us per missed expert (23.9 GB/s 
 class Plan(unittest.TestCase):
     def test_today_s_safe_set_on_this_pc(self):
         """The engine's figures come back: 8,3xx expert slots (8,334 measured), ~1.9 GB of q4_0 KV at 262K, the
-        RAM fits; the commit is short of the owner's 15% because --ple-ram auto (the engine keeps 15% of the
-        physical RAM, not of the commit limit) would take the last 2 GiB."""
+        RAM fits; --ple-ram auto keeps 15% of the commit limit free too (ple_ram.cpp since 8a00fe31), so the n-gram
+        cache shrinks to what the commit leaves and the plan fits; a fixed 8 GiB cache would not."""
         p = L.plan(safe_form(), PROF, snap_today())
         self.assertTrue(p["vram"]["ok"])
         self.assertAlmostEqual(p["vram"]["expert_slots"], 8334, delta=20)
         self.assertAlmostEqual(p["vram"]["parts"]["kv"], 262144 * 13 * 576 / (1 << 20) + 262144 * 266 / (1 << 20),
                                delta=1)
         self.assertTrue(p["ram"]["ok"])
-        self.assertEqual(p["ple"]["kind"], "cache")
-        self.assertFalse(p["commit"]["ok"])
-        self.assertFalse(p["fits"])
-        self.assertIn("commit", p["problems"][0]["en"])
-        self.assertIn("15%", p["problems"][0]["it"])
+        self.assertTrue(p["commit"]["ok"], p["problems"])
+        self.assertTrue(p["fits"])
+        self.assertLessEqual(p["ple"]["mib"], 1024)
+        r = L.plan(safe_form(ple_ram="8GiB"), PROF, snap_today())     # asked for 8 GiB: lowered by the engine
+        self.assertTrue(r["ple"]["lowered"])
         q = L.plan(safe_form(ple_ram="off"), PROF, snap_today())      # without the PLE tier it fits
         self.assertTrue(q["fits"], q["problems"])
 
@@ -218,6 +218,48 @@ class Speed(unittest.TestCase):
         self.assertAlmostEqual(s["decode"], 150, delta=0.5)
         self.assertEqual(s["confidence"], "high")
         self.assertIn("calibrazione del 2026-10-13 10:00", s["basis"]["it"])
+
+
+class Safe(unittest.TestCase):
+    """"Valori sicuri" computed from the PC and the model; SAFE_DEFAULTS is what they came to on the example PC."""
+
+    def test_the_example_pc_gives_the_documented_values(self):
+        form, why = L.safe_values(PROF, snap_today(), (8, 16), "mtp/rt-orca", "C:/models/orca.gguf",
+                                  model_name="orca")
+        self.assertEqual({k: form[k] for k in L.SAFE_DEFAULTS}, L.SAFE_DEFAULTS)
+        self.assertIn("32 GiB", why["vram_reserve_mib"]["en"])
+        self.assertIn("8 performance cores", why["pool_workers"]["en"].replace("the 8", "8"))
+        self.assertIn("262,144", why["max_context"]["en"])
+
+    def test_a_smaller_pc_and_a_model_without_mtp(self):
+        small = {"vram_total_mib": 8192, "vram_free_mib": 7000, "loaded": False,
+                 "mem": {"total_phys": 96 * GIB, "avail_phys": 80 * GIB, "commit_limit": 110 * GIB,
+                         "commit_avail": 90 * GIB}}
+        form, why = L.safe_values(PROF, small, None, "", "C:/m.gguf")
+        self.assertEqual((form["vram_reserve_mib"], form["pool_workers"], form["mtp"]), (1536, 0, False))
+        self.assertEqual(form["max_context"], 16384)                     # an 8 GB card: 1 GiB of experts left at 16K
+        self.assertTrue(L.plan(form, PROF, small)["fits"])
+        self.assertIn("would not", why["max_context"]["en"])
+        self.assertIn("Prepare", why["mtp"]["en"])
+        tiny = {**small, "mem": {**small["mem"], "avail_phys": 30 * GIB}}
+        form, why = L.safe_values(PROF, tiny, None, "", "C:/m.gguf")
+        self.assertEqual(form["max_context"], 8192)
+        self.assertIn("do not fit", why["max_context"]["en"])
+        no_gpu = {**small, "vram_total_mib": None, "vram_free_mib": None}
+        form, why = L.safe_values(PROF, no_gpu, None, "", "C:/m.gguf")
+        self.assertEqual(form["vram_reserve_mib"], 1536)
+        self.assertIn("could not be read", why["vram_reserve_mib"]["en"])
+
+    def test_reserve_rule_and_warnings(self):
+        self.assertEqual([L.vram_reserve_for(x) for x in (32607, 24564, 12282, 8192, 4096, 81920, None)],
+                         [6144, 4608, 2048, 1536, 1024, 6144, 1536])
+        f = safe_form(vram_reserve_mib=512)
+        self.assertIn("below 1 GiB", L.reserve_warnings(f, [])[0]["en"])
+        procs = [{"pid": 1, "name": "dwm.exe", "mib": None}]
+        self.assertIn("dwm.exe", L.reserve_warnings(safe_form(vram_reserve_mib=1024), procs)[0]["en"])
+        self.assertEqual(L.reserve_warnings(safe_form(vram_reserve_mib=2048), procs), [])
+        form, _ = L.safe_values(PROF, {**snap_today(), "vram_total_mib": 4096, "gpu_processes": procs}, None, "", "")
+        self.assertEqual(form["vram_reserve_mib"], 1536)                 # other programs on the GPU
 
 
 class Stores(unittest.TestCase):
