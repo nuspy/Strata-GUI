@@ -321,7 +321,7 @@ def status(svc) -> dict:
         except OSError:
             pass
     job.pop("log_offset", None)
-    return {"job": job, "loaded": svc.loaded()}
+    return {"job": job, "loaded": svc.loaded(), "wizard": dict(getattr(svc, "wizard_job", None) or {"phase": "idle"})}
 
 
 def _wait_unload(svc) -> str:

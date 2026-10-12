@@ -5,7 +5,10 @@
 "use strict";
 
 const LD = {view: null, form: null, pred: null, profiles: [], defaultId: null, timer: null, seq: 0, job: null,
-            built: false, poll: null, selected: null};
+            built: false, poll: null, selected: null, pendingForm: null};
+// inside StrataPannello.exe (WebView2): the native folder picker, and the app restarts the server for another model
+const IN_APP = !!(window.chrome && window.chrome.webview);
+const MACHINE_ID = "machine-default";             // serve/loader.py MACHINE_ID: the wizard's profile and preset
 
 async function ldFetch(path, body) {
   const r = await fetch(path, body === undefined ? {headers: headers()} :
@@ -47,7 +50,8 @@ function buildLoader() {
       <span class="ld-err" id="ld-dir-err" role="alert"></span>
     </div>
     <div class="ld-chips" id="ld-dir-sugg" role="group" aria-label="${esc(t("md.sugg"))}"></div>
-    <div class="ld-buttons"><button type="button" class="st-btn st-btn--primary" id="ld-dir-save">${esc(t("md.dir.save"))}</button>
+    <div class="ld-buttons"><button type="button" class="st-btn st-btn--secondary" id="ld-dir-browse"${IN_APP ? "" : " hidden"}>${esc(t("md.dir.browse"))}</button>
+      <button type="button" class="st-btn st-btn--primary" id="ld-dir-save">${esc(t("md.dir.save"))}</button>
       <button type="button" class="st-btn st-btn--secondary" id="ld-dir-cancel" hidden>${esc(t("md.dir.cancel"))}</button></div>
   </section>
   <div class="st-card ld-top" id="ld-topcard">
@@ -95,7 +99,46 @@ function buildLoader() {
       </div>
       <p class="muted small" id="ld-p-note"></p>
     </div>
+    <div class="ld-wiz-hint" id="ld-wiz-hint" hidden>
+      <p>${esc(t("wz.hint"))}</p>
+      <button type="button" class="st-btn st-btn--primary" id="ld-wiz-open2">${esc(t("wz.open"))}</button>
+    </div>
   </div>
+  <section class="st-card ld-wiz" id="ld-wiz" aria-labelledby="ld-wiz-title" hidden>
+    <div class="ld-head"><h2 class="ld-title" id="ld-wiz-title" tabindex="-1">${esc(t("wz.title"))}</h2>
+      <button type="button" class="st-btn st-btn--secondary" id="ld-wiz-close">${esc(t("wz.close"))}</button></div>
+    <p class="muted">${esc(t("wz.intro"))}</p>
+    <ol class="ld-wiz__steps">
+      <li><h3 class="card-title">${esc(t("wz.s1"))}</h3>
+        <dl class="facts" id="wz-hw"></dl>
+        <fieldset class="ld-wiz__q"><legend id="wz-disp-q"></legend>
+          <p class="muted small" id="wz-detect" role="status"></p>
+          <div class="ld-wiz__radios" id="wz-disp">
+            ${["primary", "secondary", "none"].map((v) => `<label class="ld-radio"><input type="radio" name="wz-disp" value="${v}"><span>${esc(t(`wz.d.${v}`))}</span></label>`).join("")}
+          </div></fieldset></li>
+      <li><h3 class="card-title">${esc(t("wz.s2"))}</h3>
+        <div class="st-field"><label class="st-label" for="wz-share"><span>${esc(t("wz.share"))}</span><output id="wz-share-o"></output></label>
+          <input class="st-input" id="wz-share" type="number" inputmode="numeric" min="10" max="50" step="1" aria-describedby="wz-share-h">
+          <span class="muted small" id="wz-share-h">${esc(t("wz.share.h"))}</span></div>
+        <div class="st-field"><label class="st-label" for="wz-vram"><span>${esc(t("vr.title"))}</span><output>GB</output></label>
+          <input class="st-input" id="wz-vram" type="number" inputmode="decimal" min="0" max="64" step="0.25" aria-describedby="wz-vram-h">
+          <span class="muted small" id="wz-vram-h"></span></div></li>
+      <li><h3 class="card-title">${esc(t("wz.s3"))}</h3><p id="wz-model"></p><p class="muted small" id="wz-sampling"></p></li>
+      <li><h3 class="card-title">${esc(t("wz.s4"))}</h3>
+        <p class="ld-why" id="wz-fit" role="status" aria-live="polite"></p>
+        <dl class="facts ld-safe-list" id="wz-values"></dl></li>
+      <li><h3 class="card-title">${esc(t("wz.s5"))}</h3>
+        <p class="muted small" id="wz-measure-h"></p>
+        <div class="ld-buttons"><button type="button" class="st-btn st-btn--secondary" id="wz-measure">${esc(t("wz.measure"))}</button></div>
+        <p class="ld-why" id="wz-measure-msg" role="status" aria-live="polite"></p>
+        <div class="table-wrap" id="wz-results-wrap" hidden><table class="st-table"><thead><tr><th>spec</th><th class="num">${esc(t("wz.r.ctx"))}</th>
+          <th class="num">${esc(t("wz.r.plain"))}</th><th class="num">${esc(t("wz.r.reason"))}</th><th class="num">${esc(t("wz.r.hit"))}</th></tr></thead>
+          <tbody id="wz-results"></tbody></table></div></li>
+      <li><h3 class="card-title">${esc(t("wz.s6"))}</h3>
+        <div class="ld-buttons"><button type="button" class="st-btn st-btn--primary" id="wz-save">${esc(t("wz.save"))}</button></div>
+        <p class="ld-why" id="wz-saved" role="status" aria-live="polite"></p></li>
+    </ol>
+  </section>
   <div class="ld-grid">
     <form class="ld-form" id="ld-form" novalidate>
       <fieldset class="st-card ld-vram" aria-describedby="ld-vram-live"><legend>${esc(t("vr.title"))}</legend>
@@ -157,6 +200,8 @@ function buildLoader() {
         <h3 class="card-title" id="ld-act-title">${esc(t("ld.load"))}</h3>
         <div class="ld-buttons">
           <button type="button" class="st-btn st-btn--secondary" id="ld-safe">${esc(t("ld.safe"))}</button>
+          <button type="button" class="st-btn st-btn--secondary" id="ld-md" hidden>${esc(t("wz.restore"))}</button>
+          <button type="button" class="st-btn st-btn--secondary" id="ld-wiz-open">${icon("gauge", "st-icon st-icon--sm")}${esc(t("wz.open"))}</button>
           <button type="button" class="st-btn st-btn--primary" id="ld-apply" aria-describedby="ld-why">${esc(t("ld.apply"))}</button>
         </div>
         <p class="ld-why" id="ld-why" role="status" aria-live="polite"></p>
@@ -209,6 +254,180 @@ function buildLoader() {
   $("ld-dir-cancel").onclick = hideDirPrompt;
   $("ld-mod-default").onclick = setDefaultModel;
   $("ld-prep-cancel").onclick = () => modelsAction({action: "cancel"}, t("md.prep.cancelling"));
+  // the native folder picker (the app only)
+  $("ld-dir-browse").onclick = () => window.chrome.webview.postMessage({type: "pickFolder", initial: $("ld-dir").value.trim()});
+  // the configuration wizard and "Machine Default"
+  $("ld-md").onclick = restoreMachine;
+  $("ld-wiz-open").onclick = () => openWizard();
+  $("ld-wiz-open2").onclick = () => openWizard();
+  $("ld-wiz-close").onclick = closeWizard;
+  for (const r of document.querySelectorAll("input[name=wz-disp]")) r.onchange = () => { WZ.vramTouched = false; wizCompute(); };
+  $("wz-share").addEventListener("change", () => wizCompute());
+  $("wz-vram").addEventListener("input", () => { WZ.vramTouched = true; clearTimeout(WZ.timer); WZ.timer = setTimeout(wizCompute, 400); });
+  $("wz-measure").onclick = wizMeasure;
+  $("wz-save").onclick = wizSave;
+}
+
+// ------------------------------------------------------------------ the app (WebView2): its messages
+if (IN_APP) {
+  window.chrome.webview.addEventListener("message", (e) => {
+    const m = e.data || {};
+    if (m.type === "folder" && m.path) { $("ld-dir").value = m.path; saveDir(m.path, $("ld-dir-err")); }
+    if (m.type === "pendingForm" && m.form) {          // back after a restart for another model: load the rest
+      LD.pendingForm = m.form;
+      if (LD.view) applyPending();
+    }
+  });
+}
+function applyPending() {
+  const f = LD.pendingForm;
+  LD.pendingForm = null;
+  if (!f || !LD.view || (LD.view.saved.model || "").toLowerCase() !== (f.model || "").toLowerCase()) return;
+  writeForm(f);
+  toast("info", t("ld.restarted"), t("ld.restarted.sub"), 6000);
+  applyForm(readForm(), $("ld-why"));
+}
+
+// ------------------------------------------------------------------ the configuration wizard
+const WZ = {view: null, out: null, vramTouched: false, timer: null, poll: null, best: null, results: null};
+function showWizard(on) {
+  $("ld-wiz").hidden = !on;
+  $("ld-topcard").hidden = on;
+  for (const el of document.querySelectorAll("#loader-root .ld-grid")) el.hidden = on;
+}
+async function openWizard() {
+  if (!LD.built) buildLoader();
+  showWizard(true);
+  $("ld-wiz-title").focus();
+  $("wz-fit").textContent = t("wz.reading");
+  try { WZ.view = await ldFetch("loader/wizard"); } catch (e) { toast("error", t("ld.failed"), e.message, 9000); closeWizard(); return; }
+  const v = WZ.view, h = v.hardware, p = v.proposal, lay = h.layout;
+  const gpu = h.gpu;
+  const facts = [
+    [t("wz.hw.ram"), h.ram_gb == null ? t("ld.unknown") : t("wz.hw.ram.v", {t: fmt(h.ram_gb, 0), a: fmt(h.ram_available_gb, 1)})],
+    [t("wz.hw.commit"), h.commit_limit_gb == null ? t("ld.unknown") : t("wz.hw.commit.v", {l: fmt(h.commit_limit_gb, 1), u: fmt((h.commit_used_frac || 0) * 100, 0), pf: fmt(h.pagefile_gb, 1)})],
+    [t("wz.hw.cpu"), h.cpu.p_cores ? t("wz.hw.cpu.hybrid", {p: h.cpu.p_cores, e: h.cpu.e_cores, w: h.cpu.pool_workers}) : t("wz.hw.cpu.plain", {n: h.cpu.physical || h.cpu.logical || "?"})],
+    [t("wz.hw.gpu"), gpu ? `${gpu.name} · ${fmt((gpu.vram_total_mib || 0) / 1024, 0)} GB${gpu.cc ? ` · CC ${gpu.cc.join(".")}` : ""}${gpu.vram_free_mib != null ? ` · ${t("wz.hw.free", {g: fmt(gpu.vram_free_mib / 1024, 1)})}` : ""}` : t("wz.hw.nogpu")],
+    [t("wz.hw.monitors"), lay.primary_adapter ? t("wz.hw.primary", {a: lay.primary_adapter}) : t("ld.unknown")],
+  ];
+  $("wz-hw").innerHTML = facts.map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${esc(val)}</dd></div>`).join("");
+  $("wz-disp-q").textContent = t("wz.d.q", {g: (gpu && gpu.name) || "GPU"});
+  $("wz-detect").textContent = [tr(lay.why), ...p.notes.map(tr)].join(" ");
+  for (const r of document.querySelectorAll("input[name=wz-disp]")) r.checked = r.value === p.display;
+  $("wz-share").value = Math.round(p.free_share * 100);
+  $("wz-share").min = Math.round(p.free_share_min * 100);
+  $("wz-share").max = Math.round(p.free_share_max * 100);
+  $("wz-vram").value = Math.round((p.vram_reserve_mib / 1024) * 100) / 100;
+  WZ.vramTouched = false;
+  const rec = currentModelRec();
+  const sampling = (rec ? rec.sampling : v.model.sampling) || {};
+  $("wz-model").textContent = rec ? rec.name : v.model.name || modelLabel(LD.model) || t("md.pick");
+  const s = Object.entries(sampling).map(([k, x]) => `${k} ${x}`).join(" · ");
+  $("wz-sampling").textContent = s ? t("wz.sampling", {s}) : t("wz.sampling.none");
+  WZ.best = null; WZ.results = null;
+  $("wz-results-wrap").hidden = true;
+  $("wz-measure-msg").textContent = "";
+  $("wz-saved").textContent = "";
+  const sameModel = !LD.model || (LD.view && (LD.view.saved.model || "").toLowerCase() === LD.model.toLowerCase());
+  $("wz-measure").disabled = !p.measure_allowed || !sameModel;
+  $("wz-measure-h").textContent = !p.measure_allowed ? t("wz.measure.commit", {u: fmt((h.commit_used_frac || 0) * 100, 0)}) :
+    !sameModel ? t("wz.measure.model") : t("wz.measure.h");
+  await wizCompute();
+}
+function closeWizard() { clearTimeout(WZ.poll); showWizard(false); }
+function wizAnswers() {
+  const d = (document.querySelector("input[name=wz-disp]:checked") || {}).value || "primary";
+  return {display: d, free_share: Number($("wz-share").value) / 100,
+          vram_reserve_mib: WZ.vramTouched ? Math.round(Number($("wz-vram").value) * 1024) : null,
+          model: LD.model || "", port: Number($("ld-port").value) || undefined};
+}
+const WZ_ROWS = [["max_context", (f) => `${ctxLabel(f.max_context)} ${t("tokens")}`], ["kv", (f) => f.kv], ["prefill", (f) => f.prefill],
+  ["mtp", (f) => (f.mtp ? `MTP · spec ${f.spec} · spec-min-p ${f.spec_min_p}` : t("ld.nomtp"))], ["expert_cache", null],
+  ["vram_reserve_mib", (f) => `${fmt(f.vram_reserve_mib / 1024, 2)} GB`], ["ple_ram", (f) => f.ple_ram], ["pool_workers", (f) => (f.pool_workers || t("auto"))]];
+async function wizCompute() {
+  try {
+    const out = await ldFetch("loader/wizard", {action: "compute", ...wizAnswers()});
+    WZ.out = out;
+    if (!WZ.vramTouched) $("wz-vram").value = Math.round((out.answers.vram_reserve_mib / 1024) * 100) / 100;
+    $("wz-vram-h").textContent = tr(out.why.vram_reserve_mib);
+    $("wz-share-o").textContent = `${fmt(out.answers.free_share * 100, 0)}%`;
+    const f = out.form, pl = out.plan, sp = out.speed;
+    $("wz-values").innerHTML = WZ_ROWS.map(([k, val]) => {
+      const shown = k === "expert_cache" ? (pl.vram.free_mib == null ? "auto" : t("wz.experts", {g: gib(pl.vram.expert_cache_mib), n: fmt(pl.vram.expert_slots)})) : val(f);
+      const w = out.why[k === "mtp" ? "spec" : k] || out.why[k];
+      return `<div><dt>${esc(t(k === "vram_reserve_mib" ? "vr.title" : `ld.f.${k}`))}</dt><dd><strong>${esc(String(shown))}</strong>${w ? `<br><span class="muted small">${esc(tr(w))}</span>` : ""}</dd></div>`;
+    }).join("") + `<div><dt>${esc(t("ld.speed"))}</dt><dd><strong>~${fmt(sp.decode || 0, 0)} tok/s</strong> · ${esc(t("ld.s.reason"))} ~${fmt(sp.decode_reasoning || 0, 0)} · ${esc(t("ld.s.prefill"))} ~${fmt(sp.prefill || 0, 0)}<br><span class="muted small">${esc(tr(sp.basis))}</span></dd></div>`;
+    const fit = $("wz-fit");
+    fit.textContent = pl.fits ? t("wz.fits", {v: gib(pl.vram.needed_mib), r: gib(pl.ram.needed_mib), c: gib(pl.commit.needed_mib)}) :
+      t("ld.why.nofit", {p: pl.problems.map(tr).join(" · ")});
+    fit.dataset.tone = pl.fits ? "ok" : "danger";
+    $("wz-save").disabled = !pl.fits;
+  } catch (e) {
+    $("wz-fit").textContent = e.message;
+    $("wz-fit").dataset.tone = "danger";
+    $("wz-save").disabled = true;
+  }
+}
+async function wizMeasure() {
+  if (!WZ.out) return;
+  const msgEl = $("wz-measure-msg");
+  try {
+    await ldFetch("loader/wizard", {action: "measure", form: WZ.out.form, free_share: wizAnswers().free_share});
+  } catch (e) { msgEl.textContent = e.message; msgEl.dataset.tone = "danger"; return; }
+  $("wz-measure").disabled = true;
+  const poll = async () => {
+    let job = null;
+    try { job = (await ldFetch("loader/status")).wizard; } catch (e) { /* busy loading: ask again */ }
+    if (job) {
+      msgEl.textContent = tr(job.message) + (job.steps ? ` (${job.step || 0}/${job.steps})` : "");
+      msgEl.dataset.tone = job.phase === "error" ? "danger" : "ok";
+      renderResults(job);
+      if (job.phase === "done" || job.phase === "error") {
+        $("wz-measure").disabled = false;
+        if (job.phase === "done") {
+          WZ.best = job.best; WZ.results = job.results;
+          if (job.note) msgEl.textContent += ` ${tr(job.note)}`;
+          toast("success", t("wz.measured"), "", 5000);
+        }
+        loadHealth();
+        return;
+      }
+    }
+    WZ.poll = setTimeout(poll, 1500);
+  };
+  poll();
+}
+function renderResults(job) {
+  const rs = job.results || [];
+  $("wz-results-wrap").hidden = !rs.length;
+  $("wz-results").innerHTML = rs.map((r) => `<tr${job.best && job.best.spec === r.spec && job.best.max_context === r.max_context ? ' class="is-best"' : ""}><td>${r.spec}</td>` +
+    `<td class="num">${ctxLabel(r.max_context)}</td><td class="num">${r.decode_plain == null ? "–" : fmt(r.decode_plain, 1)}</td>` +
+    `<td class="num">${r.decode_reasoning == null ? "–" : fmt(r.decode_reasoning, 1)}</td><td class="num">${r.hit_rate == null ? "–" : `${fmt(r.hit_rate * 100, 1)}%`}</td></tr>`).join("");
+}
+async function wizSave() {
+  if (!WZ.out) return;
+  const a = wizAnswers();
+  const form = WZ.best ? WZ.best.form : WZ.out.form;
+  try {
+    const r = await ldFetch("loader/wizard", {action: "save", form, chat: WZ.out.chat, display: a.display, free_share: a.free_share,
+                                              summary: WZ.out.summary, measured: !!WZ.best, results: WZ.results || undefined});
+    $("wz-saved").textContent = t("wz.saved", {c: ctxLabel(form.max_context), v: fmt(form.vram_reserve_mib / 1024, 2), s: fmt(r.free_share * 100, 0)});
+    $("wz-saved").dataset.tone = "ok";
+    toast("success", t("wz.saved.t"), t("wz.saved.sub"), 7000);
+    await loadProfiles();
+    pickProfile(MACHINE_ID);
+    if (typeof initChatSettings === "function") initChatSettings();   // the Chat follows the new default preset
+  } catch (e) { $("wz-saved").textContent = e.message; $("wz-saved").dataset.tone = "danger"; }
+}
+function restoreMachine() {
+  if (!LD.profiles.some((p) => p.id === MACHINE_ID)) return;
+  pickProfile(MACHINE_ID);
+  toast("info", t("wz.restored"), t("ld.safe.done.sub"), 5000);
+}
+function renderMachine() {
+  const has = LD.profiles.some((p) => p.id === MACHINE_ID);
+  $("ld-md").hidden = !has;
+  $("ld-wiz-hint").hidden = has;
 }
 
 function setVram(gb, from) {
@@ -363,11 +582,12 @@ function renderPrediction(p) {
   const pl = p.plan, sp = p.speed;
   if (!pl) return;
   const v = pl.vram, r = pl.ram, c = pl.commit;
+  const frac = (pl.basis && pl.basis.reserve_frac) || 0.15;    // the RAM and commit kept free (the wizard's share)
   const vParts = Object.entries(v.parts).concat([["experts", v.expert_cache_mib]]);
   $("ld-meters").innerHTML =
     meter("VRAM", v.total_mib, v.available_mib, v.reserve_mib, vParts, v.ok, t("ld.keep.vram", {g: gib(v.reserve_mib)})) +
-    meter("RAM", r.total_mib, r.available_mib, r.total_mib ? r.total_mib * 0.15 : 0, Object.entries(r.parts), r.ok, t("ld.keep.15")) +
-    meter(t("ld.commit"), c.limit_mib, c.available_mib, c.limit_mib ? c.limit_mib * 0.15 : 0, Object.entries(c.parts), c.ok, t("ld.keep.15"));
+    meter("RAM", r.total_mib, r.available_mib, r.total_mib ? r.total_mib * frac : 0, Object.entries(r.parts), r.ok, t("ld.keep.pct", {p: fmt(frac * 100, 0)})) +
+    meter(t("ld.commit"), c.limit_mib, c.available_mib, c.limit_mib ? c.limit_mib * frac : 0, Object.entries(c.parts), c.ok, t("ld.keep.pct", {p: fmt(frac * 100, 0)}));
   const issues = [...pl.problems.map((x) => ["error", tr(x)]), ...pl.warnings.map((x) => ["warning", tr(x)])];
   $("ld-problems").innerHTML = issues.map(([k, s]) => `<li class="ld-issue ld-issue--${k}">${icon(k, "st-icon st-icon--sm")}<span>${esc(s)}</span></li>`).join("");
   $("ld-pred-when").textContent = pl.basis.loaded ? t("ld.basis.loaded") : t("ld.basis.unloaded");
@@ -464,6 +684,12 @@ async function applyForm(form, msgEl) {
   try {
     const r = await ldFetch("loader/apply", {form});
     if (r.status === "saved") {
+      if (IN_APP && r.restart_needed && (r.changed || []).includes("model")) {
+        // the server reads the model's tokenizer when it starts: the app restarts it, then sends this form back
+        toast("info", t("ld.restarting"), t("ld.restarting.sub"), 8000);
+        window.chrome.webview.postMessage({type: "restart", model: form.model, port: form.port, form});
+        return;
+      }
       toast("success", t("ld.saved"), r.restart_needed ? t("ld.saved.restart") : "", 7000);
       loadLoader();
       return;
@@ -540,6 +766,7 @@ async function loadProfiles() {
     LD.profiles = r.items || [];
     LD.defaultId = r.default;
   } catch (e) { LD.profiles = []; }
+  renderMachine();
   fillProfileSelect($("ld-profile"));
   fillProfileSelect($("qr-profile"));
   selectProfileOption(LD.selected === null ? "" : LD.selected);
@@ -556,6 +783,7 @@ async function profileAction(body, ok) {
   try {
     const r = await ldFetch("loader/profiles", body);
     LD.profiles = r.items; LD.defaultId = r.default;
+    renderMachine();
     fillProfileSelect($("ld-profile")); fillProfileSelect($("qr-profile"));
     toast("success", ok, "", 3000);
     return r;
@@ -807,6 +1035,11 @@ async function loadLoader() {
   else predict(readForm());
   renderJob(v.job);
   if (v.job && ["saving", "unloading", "loading", "calibrating"].includes(v.job.phase)) pollJob(() => loadLoader());
+  if (LD.pendingForm) applyPending();
+  // the app proposes the configuration wizard once while no "Machine Default" exists (and the models folder is set)
+  let offered = false;
+  try { offered = sessionStorage.getItem("strata.wizOffered") === "1"; sessionStorage.setItem("strata.wizOffered", "1"); } catch (e) { /* none */ }
+  if (IN_APP && !offered && !LD.profiles.some((p) => p.id === MACHINE_ID) && v.models && v.models.dir_ok && $("ld-wiz").hidden) openWizard();
 }
 
 // ------------------------------------------------------------------ About: reload with other settings
