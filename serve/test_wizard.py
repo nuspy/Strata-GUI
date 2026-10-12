@@ -274,6 +274,16 @@ class Compute(unittest.TestCase):
         saved = json.loads(self.path.read_text(encoding="utf-8"))          # the fastest is the one loaded
         self.assertEqual(saved["args"][saved["args"].index("--spec") + 1], "6")
 
+    def test_the_loaded_engine_is_not_another_program(self):
+        # with the model loaded the card's free VRAM is low: the proposal adds the engine's own back
+        self.svc.engine.proc = type("Proc", (), {"pid": None})()
+        self.svc.loader_snapshot = lambda cfg, prof: {"engine_vram_mib": 25000, "loaded": True}
+        with mock.patch.object(self.svc, "loaded", lambda: True):
+            g = loader_api._proposal_gpu(self.svc, CFG, {**R5090, "vram_free_mib": 5000})
+        self.assertEqual(g["vram_free_mib"], 30000)
+        self.assertEqual(L.vram_proposal("none", g)[0], 3328)           # 0.5 + 2.6 others, not 27.6
+        self.svc.engine.proc = None
+
     def test_measure_refused_above_75_percent_of_the_commit(self):
         pc = FakePC({**OWNER_PC, "commit_available_gb": 20}, [R5090], None, outputs(IGPU, attached=(0,), primary=0))
         _, out = self.compute(pc)

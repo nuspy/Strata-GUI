@@ -299,6 +299,8 @@ def wizard(base: Path, model: str | None, display: str, share, vram_gb: float | 
     gpu_index = int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0
     report = L.hardware_report(gpu_index)
     proposal = L.wizard_proposal(report)
+    # a Strata server with its model loaded holds VRAM and memory that are not "other programs": said, not guessed
+    busy = [s for s in running([L.DEFAULT_PORT]) if s.get("loaded")] if os.environ.get("STRATA_FAKE_OK") != "1" else []
     choice = proposal["display"] if display == "auto" else display
     cur = L.native_model(cfg) if base.is_file() else ""
     want = M.resolve_model_arg(model) or model if model else (M.default_model() or cur)
@@ -329,6 +331,9 @@ def wizard(base: Path, model: str | None, display: str, share, vram_gb: float | 
            "hardware": {k: report[k] for k in ("ram_gb", "commit_limit_gb", "commit_used_frac", "pagefile_gb", "cpu")},
            "answers": {"display": choice, "free_share": share, "vram_reserve_mib": reserve},
            "model": name, "sampling": sampling, "form": form, "chat": chat,
+           "warnings_it": [f"un server Strata è acceso con il modello caricato ({s['url']}): la sua VRAM e la sua memoria "
+                           "contano come altri programmi; fermalo prima (Ferma-Strata.ps1 --port "
+                           f"{s['port']}) o passa --vram-libera" for s in busy],
            "why_it": {k: v["it"] for k, v in why.items()}, "problems_it": [x["it"] for x in p["problems"]],
            "summary_it": (f"contesto {form['max_context']:,} token".replace(",", ".") +
                           f", VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} esperti), "

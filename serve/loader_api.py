@@ -586,6 +586,17 @@ def _gpu_index(cfg: dict) -> int:
     return int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0
 
 
+def _proposal_gpu(svc, cfg: dict, gpu: dict | None) -> dict | None:
+    """The card as the VRAM proposal must see it: with the model loaded, the engine's own VRAM (its expert cache and
+    fixed part) is not "what the other programs use"."""
+    if not gpu or not (svc.loaded() and getattr(svc.engine, "proc", None) is not None):
+        return gpu
+    prof = L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"), getattr(svc.engine, "info", None))
+    held = snapshot(svc, cfg, prof).get("engine_vram_mib") or 0
+    free = gpu.get("vram_free_mib")
+    return {**gpu, "vram_free_mib": None if free is None else min(gpu.get("vram_total_mib") or free + held, free + held)}
+
+
 def wizard_view(svc) -> tuple[int, dict]:
     """GET /loader/wizard: this PC as the wizard's first step shows it (RAM, commit and page file, CPU, GPUs, which card
     drives the monitors), the answers it proposes, the run config's model and its recommended sampling, and whether a
@@ -595,7 +606,8 @@ def wizard_view(svc) -> tuple[int, dict]:
         return 404, {"error": {"message": "this server was started without a run config"}}
     report = L.hardware_report(_gpu_index(cfg))
     m = model_context(svc, cfg)
-    return 200, {"hardware": report, "proposal": L.wizard_proposal(report),
+    proposal = L.wizard_proposal({**report, "gpu": _proposal_gpu(svc, cfg, report.get("gpu"))})
+    return 200, {"hardware": report, "proposal": proposal,
                  "model": {"id": m["model"], "name": m["name"], "sampling": m["sampling"], "mtp": m["mtp"]},
                  "machine_default": L.machine_default(), "settings": (L.load_settings().get("machine_default") or None),
                  "loaded": svc.loaded(), "job": dict(getattr(svc, "wizard_job", None) or {"phase": "idle"})}
@@ -621,7 +633,7 @@ def wizard_compute(svc, req: dict) -> dict:
     m = model_context(svc, cfg, req.get("model") or None)
     snap = {**snapshot(svc, cfg, m["prof"]), "free_share": share}
     gpus = hardware.gpus() or []
-    gpu = gpus[_gpu_index(cfg)] if _gpu_index(cfg) < len(gpus) else None
+    gpu = _proposal_gpu(svc, cfg, gpus[_gpu_index(cfg)] if _gpu_index(cfg) < len(gpus) else None)
     if reserve is None:
         reserve, why_r = L.vram_proposal(display, gpu)
     else:
