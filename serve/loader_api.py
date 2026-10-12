@@ -144,7 +144,7 @@ def predict(svc, cfg: dict, form: dict) -> dict:
     return {"form": v, "plan": p, "speed": speed, "slot_mib": round(prof["slot_mib"], 4),
             "experts_total": int(prof.get("expert_pairs") or 0), "gpu_processes": snap.get("gpu_processes"),
             "reserve_min_mib": L.RESERVE_MIN_MIB,
-            "model": model_brief(rec) if rec else None, "model_changed": rec is not None,
+            "model_rec": model_brief(rec) if rec else None, "model_changed": rec is not None,
             "model_ready": rec is None or rec["status"] == "ready"}
 
 
@@ -384,8 +384,8 @@ def apply(svc, body: dict) -> tuple[int, dict]:
     v, p = out["form"], out["plan"]
     if not out["model_ready"]:
         return 409, {"error": {"type": "model_not_ready",
-                               "message": f"{out['model']['name']} is not prepared yet: press Prepare first",
-                               "message_it": f"{out['model']['name']} non è ancora preparato: premi prima «Prepara»"},
+                               "message": f"{out['model_rec']['name']} is not prepared yet: press Prepare first",
+                               "message_it": f"{out['model_rec']['name']} non è ancora preparato: premi prima «Prepara»"},
                      **out}
     if not p["fits"]:                                    # the same rules as the page: checked here again
         return 409, {"error": {"type": "does_not_fit", "message": "; ".join(x["en"] for x in p["problems"]),

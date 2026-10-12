@@ -187,6 +187,14 @@
             <option value="auto" data-i18n="lang.auto">Automatic (browser)</option>
             <option value="en">English</option><option value="it">Italiano</option></select>
         </div>
+        <div class="st-field set-models">
+          <label class="st-label" for="set-dir"><span data-i18n="md.dir">Models folder</span></label>
+          <input class="st-input" id="set-dir" type="text" autocomplete="off" spellcheck="false" aria-describedby="set-dir-err">
+          <span class="ld-err" id="set-dir-err" role="alert"></span>
+          <div class="ld-chips" id="set-dir-sugg" role="group" data-i18n-label="md.sugg"></div>
+          <div class="qr-actions"><button class="st-btn st-btn--secondary" id="set-dir-save" type="button" data-i18n="md.dir.save">Use this folder</button></div>
+          <p class="muted small" id="set-defmodel"></p>
+        </div>
         <p class="muted small">Chats, settings and the key are kept in this browser only.
           <a href="https://github.com/Niko1221/Strata" target="_blank" rel="noopener noreferrer">Strata on GitHub</a></p>
       </div>
@@ -196,6 +204,11 @@
         <div class="st-field">
           <label class="st-label" for="qr-profile"><span data-i18n="ld.profile">Load profile</span></label>
           <select class="st-input" id="qr-profile"></select>
+        </div>
+        <div class="st-field">
+          <label class="st-label" for="qr-vram"><span data-i18n="vr.title">VRAM to leave free</span><output id="qr-vram-out"></output></label>
+          <input class="st-slider" type="range" id="qr-vram" min="0.5" max="16" step="0.25">
+          <dl class="ld-vram__live" id="qr-vram-live"></dl>
         </div>
         <p class="qr-summary" id="qr-summary" role="status" aria-live="polite"></p>
         <p class="ld-why" id="qr-why" data-tone="danger"></p>

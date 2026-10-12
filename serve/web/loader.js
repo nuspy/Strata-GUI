@@ -37,12 +37,50 @@ const toggle = (id, labelKey) => `<button type="button" class="st-toggle" id="ld
 function buildLoader() {
   const root = $("loader-root");
   root.innerHTML = `
-  <div class="st-card ld-top">
+  <section class="st-card ld-dirprompt" id="ld-dirprompt" aria-labelledby="ld-dir-title" hidden>
+    <h2 class="ld-title" id="ld-dir-title">${esc(t("md.ask.title"))}</h2>
+    <p class="ld-dir-text">${esc(t("md.ask.text"))}</p>
+    <div class="st-field">
+      <label class="st-label" for="ld-dir"><span>${esc(t("md.dir"))}</span></label>
+      <input class="st-input" id="ld-dir" type="text" autocomplete="off" spellcheck="false" inputmode="url" aria-describedby="ld-dir-err ld-dir-hint">
+      <span class="muted small" id="ld-dir-hint">${esc(t("md.dir.hint"))}</span>
+      <span class="ld-err" id="ld-dir-err" role="alert"></span>
+    </div>
+    <div class="ld-chips" id="ld-dir-sugg" role="group" aria-label="${esc(t("md.sugg"))}"></div>
+    <div class="ld-buttons"><button type="button" class="st-btn st-btn--primary" id="ld-dir-save">${esc(t("md.dir.save"))}</button>
+      <button type="button" class="st-btn st-btn--secondary" id="ld-dir-cancel" hidden>${esc(t("md.dir.cancel"))}</button></div>
+  </section>
+  <div class="st-card ld-top" id="ld-topcard">
     <div class="ld-head">
       <div><h2 class="ld-title">${esc(t("ld.title"))}</h2>
         <p class="muted small ld-model" id="ld-model"></p></div>
       <span class="st-badge" id="ld-state"></span>
     </div>
+    <section class="ld-mod" aria-labelledby="ld-mod-title">
+      <div class="ld-mod__head">
+        <h3 class="card-title" id="ld-mod-title">${esc(t("md.title"))}</h3>
+        <span class="muted small ld-mod__dir" id="ld-mod-dir"></span>
+      </div>
+      <div id="ld-mod-sel" class="ld-mod__sel" aria-live="polite"></div>
+      <div class="ld-mod__actions">
+        <button type="button" class="st-btn st-btn--secondary" id="ld-mod-open" aria-expanded="false" aria-controls="ld-mod-list-wrap">${esc(t("md.choose"))}</button>
+        <button type="button" class="st-btn st-btn--secondary" id="ld-mod-default">${esc(t("md.default"))}</button>
+        <button type="button" class="st-btn st-btn--secondary" id="ld-mod-rescan">${esc(t("md.rescan"))}</button>
+        <button type="button" class="st-btn st-btn--secondary" id="ld-mod-dirbtn">${esc(t("md.dir.change"))}</button>
+      </div>
+      <p class="muted small" id="ld-mod-defnote"></p>
+      <div id="ld-mod-list-wrap" class="ld-mod__wrap" hidden>
+        <fieldset class="ld-mlist" id="ld-mod-list"><legend class="sr-only">${esc(t("md.title"))}</legend></fieldset>
+        <details class="st-collapse" id="ld-mod-bad"><summary><span id="ld-mod-bad-title"></span>${icon("chevron", "st-icon st-icon--sm st-chev")}</summary>
+          <div class="st-collapse__body"><ul class="ld-mbad" id="ld-mod-bad-list"></ul></div></details>
+      </div>
+      <div class="ld-prep" id="ld-prep" hidden>
+        <h4 class="ld-prep__title" id="ld-prep-title"></h4>
+        <ol class="ld-steps" id="ld-prep-steps"></ol>
+        <pre class="ld-log" id="ld-prep-log" aria-label="${esc(t("md.prep.log"))}"></pre>
+        <div class="ld-buttons"><button type="button" class="st-btn st-btn--secondary" id="ld-prep-cancel">${esc(t("md.prep.cancel"))}</button></div>
+      </div>
+    </section>
     <div class="ld-profile">
       <label class="st-label" for="ld-profile">${esc(t("ld.profile"))}</label>
       <select class="st-input" id="ld-profile"></select>
@@ -60,6 +98,17 @@ function buildLoader() {
   </div>
   <div class="ld-grid">
     <form class="ld-form" id="ld-form" novalidate>
+      <fieldset class="st-card ld-vram" aria-describedby="ld-vram-live"><legend>${esc(t("vr.title"))}</legend>
+        <p class="muted small ld-hint">${esc(t("vr.hint"))}</p>
+        <div class="ld-vram__ctl">
+          <input class="st-slider ld-vram__slider" type="range" id="ld-vram_slider" min="0.5" max="16" step="0.25" aria-label="${esc(t("vr.title"))}">
+          <label class="ld-vram__num"><input class="st-input" id="ld-vram_gb" type="number" inputmode="decimal" min="0" max="64" step="0.25" aria-label="${esc(t("vr.gb"))}"><span>GB</span></label>
+        </div>
+        <input type="hidden" id="ld-vram_reserve_mib">
+        <dl class="ld-vram__live" id="ld-vram-live" aria-live="polite"></dl>
+        <ul class="ld-issues" id="ld-vram-warn"></ul>
+        <p class="muted small" id="ld-gpu-procs"></p>
+      </fieldset>
       <fieldset class="st-card"><legend>${esc(t("ld.g.context"))}</legend>
         ${field("max_context", "ld.f.max_context", `${num("max_context", 4096, 262144, 1024)}
           <div class="ld-chips" role="group" aria-label="${esc(t("ld.f.max_context"))}">
@@ -80,7 +129,6 @@ function buildLoader() {
         ${field("parallel", "ld.f.parallel", num("parallel", 1, 8, 1), "ld.h.parallel")}
       </fieldset>
       <fieldset class="st-card"><legend>${esc(t("ld.g.memory"))}</legend>
-        ${field("vram_reserve_mib", "ld.f.vram_reserve_mib", num("vram_reserve_mib", 0, 65536, 256), "ld.h.vram_reserve_mib")}
         ${field("ple_ram", "ld.f.ple_ram", `${sel("ple_ram", [["off", "ld.o.ple_off"], ["auto", "ld.o.ple_auto"], ["full", "ld.o.ple_full"], ["size", "ld.o.ple_size"]])}
           <input class="st-input" id="ld-ple_gib" type="number" min="0.5" max="64" step="0.5" aria-label="${esc(t("ld.f.ple_gib"))}" hidden>`, "ld.h.ple_ram")}
         ${field("port", "ld.f.port", num("port", 1, 65535, 1), "ld.h.port")}
@@ -149,6 +197,28 @@ function buildLoader() {
   $("ld-apply").onclick = () => applyForm(readForm(), $("ld-why"));
   $("ld-calibrate").onclick = calibrate;
   $("ld-cmd-copy").onclick = (e) => copyText($("ld-cmd").textContent, e.currentTarget);
+  // the VRAM left free: the slider and the number are one value (GB), the hidden field holds the MiB the form sends
+  $("ld-vram_slider").addEventListener("input", () => setVram(Number($("ld-vram_slider").value), "slider"));
+  $("ld-vram_gb").addEventListener("input", () => setVram(Number($("ld-vram_gb").value), "num"));
+  // the models folder and the model
+  $("ld-dir-save").onclick = () => saveDir($("ld-dir").value, $("ld-dir-err"));
+  $("ld-dir").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveDir($("ld-dir").value, $("ld-dir-err")); } });
+  $("ld-mod-open").onclick = () => toggleModelList();
+  $("ld-mod-rescan").onclick = () => modelsAction({action: "rescan"}, t("md.rescanned"));
+  $("ld-mod-dirbtn").onclick = () => showDirPrompt(true);
+  $("ld-dir-cancel").onclick = hideDirPrompt;
+  $("ld-mod-default").onclick = setDefaultModel;
+  $("ld-prep-cancel").onclick = () => modelsAction({action: "cancel"}, t("md.prep.cancelling"));
+}
+
+function setVram(gb, from) {
+  if (!Number.isFinite(gb) || gb < 0) return;
+  const mib = Math.round(gb * 1024);
+  $("ld-vram_reserve_mib").value = String(mib);
+  if (from !== "slider") $("ld-vram_slider").value = String(gb);
+  if (from !== "num") $("ld-vram_gb").value = String(Math.round(gb * 100) / 100);
+  if (from !== "qr" && $("qr-vram")) { $("qr-vram").value = String(gb); $("qr-vram-out").textContent = `${fmt(gb, 2)} GB`; }
+  onFormInput();
 }
 
 function setSeg(id, v) { for (const b of $(id).children) b.setAttribute("aria-checked", String(b.dataset.v === v)); }
@@ -178,6 +248,10 @@ function writeForm(f) {
   $("ld-pool_workers").value = f.pool_workers || 0;
   $("ld-parallel").value = f.parallel || 1;
   $("ld-vram_reserve_mib").value = f.vram_reserve_mib;
+  $("ld-vram_gb").value = String(Math.round((f.vram_reserve_mib / 1024) * 100) / 100);
+  $("ld-vram_slider").value = String(f.vram_reserve_mib / 1024);
+  if ($("qr-vram")) { $("qr-vram").value = String(f.vram_reserve_mib / 1024); $("qr-vram-out").textContent = `${fmt(f.vram_reserve_mib / 1024, 2)} GB`; }
+  LD.model = f.model || LD.model || "";
   const ple = String(f.ple_ram || "off").toLowerCase();
   const sized = !["off", "auto", "full"].includes(ple);
   $("ld-ple_ram").value = sized ? "size" : ple;
@@ -195,6 +269,7 @@ function readForm() {
   const ec = $("ld-expert_cache").value;
   const ple = $("ld-ple_ram").value;
   return {
+    model: LD.model || "",
     max_context: n("max_context"), kv: segValue("ld-kv"), kv_resident: n("kv_resident"),
     prefill: pf === "fixed" ? String(n("prefill_n")) : pf,
     mtp: isOn("ld-mtp"), mtp_path: LD.mtpPath, spec: n("spec"), spec_min_p: n("spec_min_p"),
@@ -214,7 +289,6 @@ function syncControls() {
   $("ld-spec_min_p").disabled = !mtp;
   $("ld-o-spec_min_p").textContent = Number($("ld-spec_min_p").value).toFixed(2);
   $("ld-o-max_context").textContent = `${ctxLabel(Number($("ld-max_context").value) || 0)} ${t("tokens")}`;
-  $("ld-o-vram_reserve_mib").textContent = `${gib(Number($("ld-vram_reserve_mib").value))} GiB`;
   const ec = $("ld-expert_cache").value;
   $("ld-o-expert_cache").textContent = ec === "fixed" ? `≈ ${fmt(Math.round(Number($("ld-expert_gib").value) * 1024 / (LD.slotMib || 2.075)))} ${t("experts")}` : "";
   $("ld-o-pool_workers").textContent = Number($("ld-pool_workers").value) ? "" : t("auto");
@@ -308,8 +382,39 @@ function renderPrediction(p) {
   $("ld-conf").textContent = t(conf[1]);
   $("ld-basis").textContent = tr(sp.basis);
   $("ld-notes").innerHTML = sp.notes.map((x) => `<li>${esc(tr(x))}</li>`).join("");
+  renderVram(p);
   renderWhy();
   renderQuick();
+}
+
+// the VRAM left free, live: what it leaves to the experts, how many of the model's experts fit, the hit rate, the
+// speeds and the commit (more VRAM free: less commit on Windows, a little slower)
+function vramLive(p) {
+  const pl = p.plan, sp = p.speed, v = pl.vram;
+  const items = [
+    [t("vr.experts"), v.free_mib == null ? t("ld.unknown") : `${gib(v.expert_cache_mib)} GiB`],
+    [t("vr.slots"), p.experts_total ? t("vr.slots.of", {n: fmt(v.expert_slots), of: fmt(p.experts_total)}) : fmt(v.expert_slots)],
+    [t("vr.hit"), `~${fmt(sp.hit_rate * 100, 1)}%`],
+    [t("vr.speed"), sp.decode == null ? "–" : `~${fmt(sp.decode, 0)} tok/s · ${t("vr.prompt")} ~${fmt(sp.prefill || 0, 0)} tok/s`],
+    [t("vr.ple"), pl.ple.kind === "off" ? t("vr.ple.off") : `${gib(pl.ple.mib)} GiB`],
+    [t("vr.commit"), `${gib(pl.commit.needed_mib)} GiB`],
+  ];
+  return items.map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${esc(val)}</dd></div>`).join("");
+}
+function renderVram(p) {
+  const v = p.plan.vram;
+  if (v.total_mib) {
+    const max = Math.max(1, Math.min(24, Math.floor(v.total_mib / 1024 / 2)));
+    $("ld-vram_slider").max = String(max);
+  }
+  $("ld-vram-live").innerHTML = vramLive(p);
+  const warn = (p.plan.warnings || []).filter((w) => w.kind === "reserve");
+  $("ld-vram-warn").innerHTML = warn.map((w) => `<li class="ld-issue ld-issue--warning">${icon("warning", "st-icon st-icon--sm")}<span>${esc(tr(w))}</span></li>`).join("");
+  const procs = p.gpu_processes || [];
+  $("ld-gpu-procs").textContent = procs.length ? t("vr.procs", {list: procs.slice(0, 6).map((x) => x.mib ? `${x.name} (${fmt(x.mib)} MiB)` : x.name).join(", ")}) :
+    p.gpu_processes === null ? t("vr.procs.unknown") : "";
+  const q = $("qr-vram-live");
+  if (q) q.innerHTML = vramLive(p);
 }
 
 function renderWhy() {
@@ -319,9 +424,10 @@ function renderWhy() {
   if (busy) reason = t("ld.why.busy");
   else if (LD.formError) reason = t("ld.why.form", {e: LD.formError});
   else if (LD.view && !LD.view.reloadable) reason = t("ld.why.replicas");
+  else if (LD.pred && LD.pred.model_ready === false) reason = t("md.why.prepare", {n: LD.pred.model_rec.name});
   else if (LD.pred && !LD.pred.plan.fits) reason = t("ld.why.nofit", {p: LD.pred.plan.problems.map(tr).join(" · ")});
   btn.disabled = !!reason || !LD.pred;
-  why.textContent = reason || (LD.pred ? t("ld.why.ok") : "");
+  why.textContent = reason || (LD.pred ? (LD.pred.model_changed ? t("md.why.restart") : t("ld.why.ok")) : "");
   why.dataset.tone = reason ? "danger" : "ok";
 }
 
@@ -387,13 +493,20 @@ async function calibrate() {
   } catch (e) { toast("error", t("ld.failed"), e.message, 8000); }
 }
 
-function restoreSafe() {
+async function restoreSafe() {
+  // "Valori sicuri": computed by the server for this PC now and the chosen model
   if (!LD.view) return;
-  writeForm(LD.view.safe_defaults);
+  let form = LD.view.safe_defaults, why = LD.view.safe_why || {};
+  try {
+    const r = await ldFetch("loader/safe", {model: LD.model || ""});
+    form = r.form; why = r.why;
+  } catch (e) { toast("error", t("ld.p.failed"), e.message, 8000); return; }
+  writeForm(form);
+  renderModelSel();
   selectProfileOption("builtin:safe");
   const list = $("ld-safe-list");
-  list.innerHTML = Object.entries(LD.view.safe_why).map(([k, w]) =>
-    `<dt>${esc(t(`ld.f.${k}`))}</dt><dd>${esc(tr(w))}</dd>`).join("");
+  list.innerHTML = Object.entries(why).map(([k, w]) =>
+    `<dt>${esc(k === "model" ? t("md.title") : k === "vram_reserve_mib" ? t("vr.title") : t(`ld.f.${k}`))}</dt><dd>${esc(tr(w))}</dd>`).join("");
   $("ld-safe-why").open = true;
   toast("info", t("ld.safe.done"), t("ld.safe.done.sub"), 5000);
   predict(readForm());
@@ -402,7 +515,7 @@ function restoreSafe() {
 // ------------------------------------------------------------------ load profiles
 function profileSummary(p) {
   const f = (p.data && p.data.form) || {}, s = (p.data && p.data.summary) || {};
-  const bits = [f.max_context ? ctxLabel(f.max_context) : null, f.kv, f.mtp ? `spec ${f.spec}` : t("ld.nomtp"),
+  const bits = [modelLabel(f.model) || null, f.max_context ? ctxLabel(f.max_context) : null, f.kv, f.mtp ? `spec ${f.spec}` : t("ld.nomtp"),
                 s.vram_gib ? `VRAM ~${fmt(s.vram_gib, 1)} GB` : null, s.decode ? `~${fmt(s.decode)} tok/s` : null,
                 f.port && f.port !== 7232 ? `:${f.port}` : null];
   return bits.filter(Boolean).join(" · ");
@@ -434,6 +547,8 @@ async function loadProfiles() {
 function pickProfile(id) {
   const p = LD.profiles.find((x) => x.id === id);
   if (p) writeForm({...LD.view.saved, ...p.data.form, mtp_path: p.data.form.mtp_path || LD.mtpPath});
+  renderModelSel();
+  if (LD.models) renderModels(LD.models);
   selectProfileOption(id);
   predict(readForm());
 }
@@ -451,7 +566,8 @@ async function saveProfile() {
   const name = prompt(t("ld.p.name"), cur && !cur.builtin ? cur.name : "");
   if (!name) return;
   const pl = LD.pred && LD.pred.plan, sp = LD.pred && LD.pred.speed;
-  const summary = pl ? {vram_gib: Math.round(((pl.vram.needed_mib || 0) / 1024) * 10) / 10, decode: sp && sp.decode, fits: pl.fits} : {};
+  const summary = pl ? {vram_gib: Math.round(((pl.vram.needed_mib || 0) / 1024) * 10) / 10, decode: sp && sp.decode, fits: pl.fits,
+                        model_name: modelLabel(LD.model)} : {};
   const r = await profileAction({action: "save", name, data: {form: readForm(), summary}}, t("ld.p.saved", {n: name}));
   if (r) { const p = r.items.find((x) => x.name === name.trim().replace(/\s+/g, " ")); if (p) selectProfileOption(p.id); }
 }
@@ -489,6 +605,187 @@ async function importProfiles() {
   } catch (e) { toast("error", t("ld.p.failed"), e.message, 8000); }
 }
 
+// ------------------------------------------------------------------ the models folder and the model
+const modelLabel = (p) => (p ? String(p).split(/[\\/]/).pop().replace(/-\d{5}-of-\d{5}\.gguf$/i, "").replace(/\.gguf$/i, "") : "");
+const STATUS = {ready: ["st-badge--generating", "md.s.ready"], prepare: ["st-badge--queued", "md.s.prepare"],
+                incompatible: ["", "md.s.bad"]};
+const badge = (s) => `<span class="st-badge ${STATUS[s][0]}">${esc(t(STATUS[s][1]))}</span>`;
+const isAbs = (p) => /^([A-Za-z]:[\\/]|\\\\|\/|~)/.test(p.trim().replace(/^"|"$/g, ""));
+
+function modelMeta(r) {
+  return [r.publisher, r.quant + (r.experts_quant ? ` (${t("md.experts")} ${r.experts_quant})` : ""),
+          r.size_gb ? `${fmt(r.size_gb, 1)} GB` : null, r.shards > 1 ? t("md.shards", {n: r.shards}) : null, r.arch,
+          r.license ? t("md.license", {l: r.license}) : null].filter(Boolean).join(" · ");
+}
+function modelExtra(r) {
+  const out = [];
+  if (r.pack) out.push(`${t("md.pack")}: ${r.pack}`);
+  if (r.mtp) out.push(`${t("md.mtp")}: ${r.mtp}`);
+  if (r.ple) out.push(t("md.ple", {s: r.ple.shard, t: r.ple.type, g: fmt(r.ple.gib, 1)}));
+  if (r.drafter) out.push(`${t("md.drafter")}: ${modelLabel(r.drafter)}`);
+  for (const p of r.projectors || []) out.push(`${t("md.projector")}: ${p.split(/[\\/]/).pop()}`);
+  return out;
+}
+function modelCard(r) {
+  const checked = LD.model && r.id.toLowerCase() === LD.model.toLowerCase();
+  const tags = [r.current ? t("md.current") : null, LD.models && LD.models.default_model && r.id.toLowerCase() === LD.models.default_model.toLowerCase() ? t("md.isdefault") : null].filter(Boolean);
+  const why = r.reason ? tr(r.reason) : (r.notes || []).map(tr).join(" · ");
+  return `<div class="ld-mcard" data-status="${r.status}">
+    <label class="ld-mcard__pick"><input type="radio" name="ld-model" value="${esc(r.id)}"${checked ? " checked" : ""}>
+      <span class="ld-mcard__body"><span class="ld-mcard__top"><strong class="ld-mcard__name">${esc(r.name)}</strong>${badge(r.status)}</span>
+        <span class="ld-mcard__meta">${esc(modelMeta(r))}</span>
+        ${tags.length ? `<span class="ld-mcard__tags">${tags.map((x) => `<span class="ld-tag">${esc(x)}</span>`).join("")}</span>` : ""}
+        ${why ? `<span class="ld-mcard__why">${esc(why)}</span>` : ""}</span></label>
+    ${r.status === "prepare" ? `<button type="button" class="st-btn st-btn--secondary ld-mcard__prep" data-prep="${esc(r.id)}">${icon("layers", "st-icon st-icon--sm")}${esc(t("md.prep"))}</button>` : ""}
+  </div>`;
+}
+function renderModels(m) {
+  if (!m) return;
+  LD.models = m;
+  const unset = !m.dir_set || !m.dir_ok;
+  if (unset) showDirPrompt(false);
+  else if (!LD.dirManual) hideDirPrompt();
+  $("ld-mod-dir").textContent = m.dir ? t("md.in", {d: m.dir}) : "";
+  const good = (m.models || []).filter((r) => r.status !== "incompatible");
+  const bad = [...(m.models || []).filter((r) => r.status === "incompatible"), ...(m.others || []).filter((o) => !o.attached)];
+  $("ld-mod-list").innerHTML = `<legend class="sr-only">${esc(t("md.title"))}</legend>` +
+    (good.length ? good.map(modelCard).join("") : `<p class="muted">${esc(t("md.none"))}</p>`);
+  $("ld-mod-bad-title").textContent = t("md.bad", {n: bad.length});
+  $("ld-mod-bad").hidden = !bad.length;
+  $("ld-mod-bad-list").innerHTML = bad.map((r) => `<li><strong>${esc(r.name || r.file)}</strong>` +
+    `<span class="muted small">${esc(r.kind && r.kind !== "model" ? r.file : modelMeta(r))}</span>` +
+    `<span class="ld-mbad__why">${esc(tr(r.reason))}</span></li>`).join("");
+  for (const inp of $("ld-mod-list").querySelectorAll("input[name=ld-model]")) inp.onchange = () => selectModel(inp.value);
+  for (const b of $("ld-mod-list").querySelectorAll("[data-prep]")) b.onclick = () => prepareModel(b.dataset.prep);
+  renderModelSel();
+  renderPrep(m.job);
+  if (m.job && m.job.phase === "running") pollPrep();
+  if ($("set-dir")) {                                   // About > Settings: the same folder
+    if (document.activeElement !== $("set-dir")) $("set-dir").value = m.dir || "";
+    $("set-dir-err").textContent = m.dir_set && m.dir_error ? tr(m.dir_error) : "";
+    $("set-dir-sugg").innerHTML = (m.suggestions || []).map((s) => `<button type="button" class="chip-btn ld-sugg" data-dir="${esc(s.path)}">${esc(s.path)}</button>`).join("");
+    for (const b of $("set-dir-sugg").querySelectorAll("[data-dir]")) b.onclick = () => { $("set-dir").value = b.dataset.dir; };
+    $("set-defmodel").textContent = m.default_model ? t("md.defis", {n: modelLabel(m.default_model)}) : t("md.defnone");
+  }
+}
+function currentModelRec() {
+  const ms = (LD.models && LD.models.models) || [];
+  return ms.find((r) => LD.model && r.id.toLowerCase() === LD.model.toLowerCase()) || null;
+}
+function renderModelSel() {
+  const r = currentModelRec();
+  const box = $("ld-mod-sel");
+  if (!box) return;
+  if (!r) {
+    box.innerHTML = LD.model ? `<p class="ld-mod__none"><strong>${esc(modelLabel(LD.model))}</strong> <span class="muted small">${esc(t("md.notinfolder"))}</span></p>` :
+      `<p class="muted">${esc(t("md.pick"))}</p>`;
+  } else {
+    const extra = modelExtra(r);
+    box.innerHTML = `<div class="ld-mod__cur" data-status="${r.status}"><div class="ld-mcard__top"><strong class="ld-mcard__name">${esc(r.name)}</strong>${badge(r.status)}</div>
+      <span class="ld-mcard__meta">${esc(modelMeta(r))}</span>
+      ${r.reason ? `<span class="ld-mcard__why">${esc(tr(r.reason))}</span>` : ""}
+      ${extra.length ? `<ul class="ld-mod__facts">${extra.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      ${r.status === "prepare" ? `<button type="button" class="st-btn st-btn--primary" data-prep="${esc(r.id)}">${esc(t("md.prep"))}</button>` : ""}</div>`;
+    for (const b of box.querySelectorAll("[data-prep]")) b.onclick = () => prepareModel(b.dataset.prep);
+  }
+  const dm = LD.models && LD.models.default_model;
+  $("ld-mod-default").disabled = !r || r.status === "incompatible" || (dm && dm.toLowerCase() === r.id.toLowerCase());
+  $("ld-mod-defnote").textContent = dm ? t("md.defis", {n: modelLabel(dm)}) : t("md.defnone");
+}
+function toggleModelList(open) {
+  const w = $("ld-mod-list-wrap"), b = $("ld-mod-open");
+  const show = open === undefined ? w.hidden : open;
+  w.hidden = !show;
+  b.setAttribute("aria-expanded", String(show));
+  if (show) { const c = w.querySelector("input:checked") || w.querySelector("input"); if (c) c.focus(); }
+}
+function selectModel(id) {
+  LD.model = id;
+  renderModelSel();
+  selectProfileOption("");
+  predict(readForm());
+}
+function showDirPrompt(manual) {
+  LD.dirManual = !!manual;
+  const m = LD.models || {};
+  $("ld-dirprompt").hidden = false;
+  $("ld-topcard").hidden = !manual;
+  for (const el of document.querySelectorAll("#loader-root .ld-grid")) el.hidden = !manual;
+  if (!$("ld-dir").value) $("ld-dir").value = m.dir || "";
+  $("ld-dir-err").textContent = m.dir_error ? tr(m.dir_error) : "";
+  $("ld-dir-sugg").innerHTML = (m.suggestions || []).map((s) => `<button type="button" class="chip-btn ld-sugg" data-dir="${esc(s.path)}">${esc(s.path)}</button>`).join("");
+  for (const b of $("ld-dir-sugg").querySelectorAll("[data-dir]")) b.onclick = () => { $("ld-dir").value = b.dataset.dir; $("ld-dir").focus(); };
+  $("ld-dir-cancel").hidden = !manual;
+  if (manual) $("ld-dir").focus();
+}
+function hideDirPrompt() {
+  LD.dirManual = false;
+  $("ld-dirprompt").hidden = true;
+  $("ld-topcard").hidden = false;
+  for (const el of document.querySelectorAll("#loader-root .ld-grid")) el.hidden = false;
+}
+async function saveDir(path, errEl) {
+  errEl.textContent = "";
+  if (!path || !path.trim()) { errEl.textContent = t("md.dir.empty"); return false; }
+  if (!isAbs(path)) { errEl.textContent = t("md.dir.abs"); return false; }
+  try {
+    const r = await ldFetch("loader/models", {action: "set_dir", path: path.trim()});
+    toast("success", t("md.dir.saved"), r.dir, 4000);
+    LD.dirManual = false;
+    renderModels(r);
+    if (!LD.model) { const first = (r.models || []).find((x) => x.status === "ready"); if (first) LD.model = first.id; }
+    loadLoader();
+    return true;
+  } catch (e) { errEl.textContent = e.message; return false; }
+}
+async function modelsAction(body, ok) {
+  try {
+    const r = await ldFetch("loader/models", body);
+    if (r.models) renderModels(r);
+    if (ok) toast("success", ok, "", 3000);
+    return r;
+  } catch (e) { toast("error", t("ld.p.failed"), e.message, 9000); return null; }
+}
+async function setDefaultModel() {
+  const r = currentModelRec();
+  if (r) await modelsAction({action: "set_default_model", id: r.id}, t("md.default.done", {n: r.name}));
+}
+async function prepareModel(id) {
+  const r = ((LD.models && LD.models.models) || []).find((x) => x.id === id);
+  if (!r || !confirm(t("md.prep.confirm", {n: r.name, s: (r.steps || []).map((s) => t(`md.step.${s}`)).join(", ")}))) return;
+  try {
+    await ldFetch("loader/models", {action: "prepare", id});
+    toast("info", t("md.prep.started"), r.name, 4000);
+    pollPrep();
+  } catch (e) { toast("error", t("md.prep.refused"), e.message, 12000); }
+}
+function renderPrep(job) {
+  const box = $("ld-prep");
+  if (!box) return;
+  if (!job || job.phase === "idle") { box.hidden = true; return; }
+  box.hidden = false;
+  $("ld-prep-title").textContent = t(`md.prep.${job.phase}`, {n: job.name || ""}) + (job.dry ? ` (${t("md.prep.dry")})` : "");
+  $("ld-prep-steps").innerHTML = (job.steps || []).map((s) =>
+    `<li data-state="${s.state}"${s.state === "now" ? ' aria-current="step"' : ""}>${icon(s.state === "done" ? "check" : s.state === "error" ? "error" : "info", "st-icon st-icon--sm")}${esc(tr(s.label))}</li>`).join("");
+  $("ld-prep-log").textContent = [tr(job.message), ...(job.log || []).slice(-30)].filter(Boolean).join("\n");
+  $("ld-prep-cancel").hidden = job.phase !== "running";
+}
+async function pollPrep() {
+  clearTimeout(LD.prepPoll);
+  try {
+    const s = await ldFetch("loader/models/job");
+    renderPrep(s.job);
+    if (s.job.phase !== "running") {
+      if (s.job.phase === "done") toast("success", t("md.prep.done", {n: s.job.name}), "", 6000);
+      else if (s.job.phase === "error") toast("error", t("md.prep.error", {n: s.job.name}), tr(s.job.message), 12000);
+      const m = await ldFetch("loader/models");
+      renderModels(m);
+      return;
+    }
+  } catch (e) { /* ask again */ }
+  LD.prepPoll = setTimeout(pollPrep, 1000);
+}
+
 // ------------------------------------------------------------------ the view
 async function loadLoader() {
   if (!LD.built) buildLoader();
@@ -504,8 +801,9 @@ async function loadLoader() {
   st.className = `st-badge ${v.loaded ? "st-badge--generating" : ""}`;
   st.textContent = v.loaded ? t("ld.state.loaded") : t("ld.state.unloaded");
   writeForm(v.form || v.safe_defaults);
+  renderModels(v.models);
   await loadProfiles();
-  if (v.plan) { LD.pred = {plan: v.plan, speed: v.speed}; renderPrediction(LD.pred); }
+  if (v.plan) { LD.pred = {plan: v.plan, speed: v.speed, experts_total: v.experts_total, gpu_processes: v.gpu_processes, model_ready: true}; renderPrediction(LD.pred); }
   else predict(readForm());
   renderJob(v.job);
   if (v.job && ["saving", "unloading", "loading", "calibrating"].includes(v.job.phase)) pollJob(() => loadLoader());
@@ -525,6 +823,18 @@ async function renderQuick() {
   $("qr-apply").disabled = !p || !p.fits || (LD.job && ["saving", "unloading", "loading", "calibrating"].includes(LD.job.phase));
 }
 function initQuick() {
+  if ($("set-dir-save")) {
+    $("set-dir-save").onclick = async () => { if (!LD.built) buildLoader(); await saveDir($("set-dir").value, $("set-dir-err")); };
+  }
+  if ($("qr-vram")) {
+    $("qr-vram").addEventListener("input", () => {
+      if (!LD.built) return;
+      const gb = Number($("qr-vram").value);
+      $("qr-vram-out").textContent = `${fmt(gb, 2)} GB`;
+      selectProfileOption("");
+      setVram(gb, "qr");
+    });
+  }
   if (!$("qr-card")) return;
   $("qr-profile").onchange = () => pickProfile($("qr-profile").value);
   $("qr-apply").onclick = () => applyForm(readForm(), $("qr-why"));

@@ -569,14 +569,14 @@ def reserve_warnings(form: dict, procs: list[dict] | None) -> list[dict]:
     r = form["vram_reserve_mib"]
     out = []
     if r < RESERVE_MIN_MIB:
-        out.append(msg(f"only {r / 1024:.2f} GiB of VRAM left free: below 1 GiB the desktop and the driver may run out "
+        out.append({"kind": "reserve", **msg(f"only {r / 1024:.2f} GiB of VRAM left free: below 1 GiB the desktop and the driver may run out "
                        "(stutters, or the engine stops on an allocation)",
                        f"solo {r / 1024:.2f} GiB di VRAM lasciati liberi: sotto 1 GiB desktop e driver possono restare "
-                       "senza (scatti, o il motore si ferma su un'allocazione)"))
+                       "senza (scatti, o il motore si ferma su un'allocazione)")})
     elif procs and r < RESERVE_MIN_SHARED_MIB:
         names = ", ".join(dict.fromkeys(p["name"] for p in procs[:4]))
-        out.append(msg(f"other programs use the GPU ({names}): keep at least 1.5 GiB of VRAM free for them",
-                       f"altri programmi usano la GPU ({names}): lascia libero almeno 1,5 GiB di VRAM per loro"))
+        out.append({"kind": "reserve", **msg(f"other programs use the GPU ({names}): keep at least 1.5 GiB of VRAM free for them",
+                       f"altri programmi usano la GPU ({names}): lascia libero almeno 1,5 GiB di VRAM per loro")})
     return out
 
 
@@ -882,6 +882,10 @@ def safe_values(prof: dict, snap: dict, cores=None, mtp_path: str = "", model: s
                           "Una richiesta alla volta: ogni slot vorrebbe la sua cache KV.")
     why["vision"] = msg("Off: turn it on under Images when the image encoder is built.",
                         "Spenta: si accende in Immagini quando l'encoder delle immagini è compilato.")
+    for k, w in why.items():                           # Italian numbers: 262.144 token, 6,0 GiB
+        if k not in ("model", "mtp"):
+            w["it"] = re.sub(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+",
+                             lambda m: m.group(0).translate(str.maketrans(",.", ".,")), w["it"])
     return chosen, why
 
 

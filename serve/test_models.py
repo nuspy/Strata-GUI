@@ -481,7 +481,7 @@ class Http(Base):
         form = {**v["saved"], "model": a["id"]}
         status, p = self.call("POST", "/loader/predict", {"form": form}, self.own)
         self.assertEqual(status, 200, p)
-        self.assertEqual((p["model_changed"], p["model_ready"], p["model"]["status"]), (True, True, "ready"))
+        self.assertEqual((p["model_changed"], p["model_ready"], p["model_rec"]["status"]), (True, True, "ready"))
         self.assertAlmostEqual(p["plan"]["ram"]["parts"]["arena"], a["arena_mib"], 0)
         self.assertEqual(p["speed"]["confidence"], "low")
         status, r = self.call("POST", "/loader/predict", {"form": {**form, "model": str(self.fx.q2k)}}, self.own)

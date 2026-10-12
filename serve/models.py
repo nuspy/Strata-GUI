@@ -1035,6 +1035,11 @@ def preflight(rec: dict, plan: dict, mem: dict | None = None, disk_free: int | N
                             f"{disk_free / GIB:.1f} GiB are free",
                             f"disco: la preparazione scrive ~{need / GIB:.1f} GiB (con 2 GiB di margine) in "
                             f"{ROOT.drive or ROOT}, ne sono liberi {disk_free / GIB:.1f}"))
+    if mem is None and os.environ.get("STRATA_LOADER_SNAPSHOT"):   # demos and browser tests: the fixed PC's memory
+        try:
+            mem = json.loads(Path(os.environ["STRATA_LOADER_SNAPSHOT"]).read_text(encoding="utf-8")).get("mem")
+        except (OSError, ValueError):
+            mem = None
     mem = L.memory_status() if mem is None else mem
     if mem.get("commit_limit"):
         used = (mem["commit_limit"] - mem["commit_avail"]) / mem["commit_limit"]
