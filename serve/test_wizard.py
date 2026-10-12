@@ -70,13 +70,14 @@ class Layouts(unittest.TestCase):
         self.assertEqual((lay["guess"], lay["basis"]), ("primary", "windows"))
         self.assertIn("monitor principale è collegato alla NVIDIA", lay["why"]["it"])
         mib, why = L.vram_proposal("primary", R5090)
-        self.assertEqual(mib, 3840)                     # 0.5 + 1.6 others now + 1.5 for the desktop, up to 256 MiB
+        self.assertEqual(mib, 2048)                     # 0.5 + 1.5 for the desktop
         self.assertIn("monitor principale", why["it"])
+        self.assertIn("altri programmi usano ora 1.6 GiB", why["it"])    # said, not added
 
     def test_separate_igpu_and_nothing_on_the_gpu(self):
         lay = self.layout(R5090, outputs(IGPU, attached=(0,), primary=0) + outputs(R5090["name"]))
         self.assertEqual((lay["guess"], lay["primary_adapter"]), ("none", IGPU))
-        self.assertEqual(L.vram_proposal("none", R5090)[0], 2304)
+        self.assertEqual(L.vram_proposal("none", R5090)[0], 512)
 
     def test_igpu_primary_and_a_secondary_monitor_on_the_gpu(self):
         # this PC: the main monitor on the Intel UHD 770, a secondary one on the RTX 5090 - on ...
@@ -89,7 +90,7 @@ class Layouts(unittest.TestCase):
         self.assertEqual((lay["guess"], lay["secondary_off"], lay["basis"]), ("secondary", True, "nvml"))
         self.assertIn("monitor secondario (ora spento", lay["why"]["it"])
         mib, why = L.vram_proposal("secondary", R5090)
-        self.assertEqual(mib, 2560)
+        self.assertEqual(mib, 1024)                     # 0.5 + 0.38, up to 256 MiB
         self.assertIn("monitor secondario quando è acceso", why["it"])
 
     def test_no_nvml_and_not_windows(self):
@@ -208,7 +209,7 @@ class Compute(unittest.TestCase):
         f = out["form"]
         self.assertEqual((f["kv"], f["max_context"], f["prefill"], f["mtp"], f["spec"], f["spec_min_p"], f["ple_ram"],
                           f["pool_workers"], f["expert_cache"], f["vram_reserve_mib"]),
-                         ("q4_0", 262144, "auto", True, 4, 0.5, "auto", 15, "auto", 2560))
+                         ("q4_0", 262144, "auto", True, 4, 0.5, "auto", 15, "auto", 1024))
         self.assertTrue(out["plan"]["fits"])
         self.assertEqual(out["chat"], {"thinking": "high", "temperature": 1.0, "top_p": 0.95, "top_k": 20})
         with contextlib.redirect_stdout(io.StringIO()):
@@ -227,7 +228,7 @@ class Compute(unittest.TestCase):
         pc = FakePC(OWNER_PC, [{**R5090, "display_active": True}], None,
                     outputs(R5090["name"], attached=(0,), primary=0))
         view, out = self.compute(pc)
-        self.assertEqual((view["proposal"]["display"], out["form"]["vram_reserve_mib"]), ("primary", 3840))
+        self.assertEqual((view["proposal"]["display"], out["form"]["vram_reserve_mib"]), ("primary", 2048))
         _, out = self.compute(pc, display="none", vram_reserve_mib=1024)        # the user corrects the guess
         self.assertEqual(out["form"]["vram_reserve_mib"], 1024)
         self.assertIn("scelto nella procedura guidata", out["why"]["vram_reserve_mib"]["it"])
@@ -237,7 +238,7 @@ class Compute(unittest.TestCase):
         _, out = self.compute(FakePC(OWNER_PC, [card], None, outputs(card["name"], attached=(0,), primary=0)))
         self.assertTrue(out["plan"]["fits"], out["plan"]["problems"])
         self.assertGreaterEqual(out["plan"]["vram"]["expert_cache_mib"], L.MIN_EXPERT_CACHE_MIB)
-        self.assertEqual(out["form"]["vram_reserve_mib"], 2816)          # 0.5 + 0.7 others + 1.5 desktop
+        self.assertEqual(out["form"]["vram_reserve_mib"], 2048)          # 0.5 + 1.5 for the desktop
 
     def test_32_and_64_gb_of_ram(self):
         for ram, commit in ((32, 40), (64, 72)):
@@ -259,7 +260,8 @@ class Compute(unittest.TestCase):
     def test_measure_with_the_mock_engine(self):
         pc = FakePC(OWNER_PC, [R5090], None, outputs(IGPU, attached=(0,), primary=0))
         _, out = self.compute(pc)
-        speeds = iter([180.0, 120.0, 900.0, 190.0, 125.0, 880.0])       # spec 4, then spec 6
+        # spec 3, 4 and 6: 3 and 6 tie at 190 tok/s - the shorter window wins
+        speeds = iter([190.0, 125.0, 900.0, 180.0, 120.0, 890.0, 190.04, 126.0, 880.0])
 
         def post(body):
             if body.get("max_tokens") == 8:
@@ -278,10 +280,10 @@ class Compute(unittest.TestCase):
                     break
                 time.sleep(0.1)
         self.assertEqual(job["phase"], "done", job)
-        self.assertEqual([x["spec"] for x in job["results"]], [4, 6])
-        self.assertEqual((job["best"]["spec"], job["best"]["decode_plain"]), (6, 190.0))
-        saved = json.loads(self.path.read_text(encoding="utf-8"))          # the fastest is the one loaded
-        self.assertEqual(saved["args"][saved["args"].index("--spec") + 1], "6")
+        self.assertEqual([x["spec"] for x in job["results"]], [3, 4, 6])
+        self.assertEqual((job["best"]["spec"], job["best"]["decode_plain"]), (3, 190.0))
+        saved = json.loads(self.path.read_text(encoding="utf-8"))          # the fastest is loaded again at the end
+        self.assertEqual(saved["args"][saved["args"].index("--spec") + 1], "3")
 
     def test_the_loaded_engine_is_not_another_program(self):
         # with the model loaded the card's free VRAM is low: the proposal adds the engine's own back
@@ -290,7 +292,9 @@ class Compute(unittest.TestCase):
         with mock.patch.object(self.svc, "loaded", lambda: True):
             g = loader_api._proposal_gpu(self.svc, CFG, {**R5090, "vram_free_mib": 5000})
         self.assertEqual(g["vram_free_mib"], 30000)
-        self.assertEqual(L.vram_proposal("none", g)[0], 3328)           # 0.5 + 2.6 others, not 27.6
+        mib, why = L.vram_proposal("none", g)
+        self.assertEqual(mib, 512)
+        self.assertIn("use 2.5 GiB", why["en"])                           # the others' 2.5, not the engine's 27.6
         self.svc.engine.proc = None
 
     def test_measure_refused_above_75_percent_of_the_commit(self):

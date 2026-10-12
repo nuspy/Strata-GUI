@@ -1390,25 +1390,31 @@ def display_layout(gpus: list[dict] | None, displays: list[dict] | None, index: 
 
 
 def vram_proposal(choice: str, gpu: dict | None) -> tuple[int, dict]:
-    """(MiB of VRAM to leave free, why) for the monitor layout the user confirmed: 0.5 GiB plus what the other programs
-    hold on the card now (total - free while the model is not loaded), plus ~1.5 GiB when the card drives the main
-    monitor or ~0.4 GiB when it drives only a secondary one; rounded up to 256 MiB."""
+    """(MiB of VRAM to leave free, why) for the monitor layout the user confirmed: 0.5 GiB, plus ~1.5 GiB when the card
+    drives the main monitor or ~0.4 GiB when it drives only a secondary one; rounded up to 256 MiB.  What the other
+    programs hold on the card now is not added (--expert-cache auto takes only the VRAM that is free): it is said."""
     total, free = (gpu or {}).get("vram_total_mib"), (gpu or {}).get("vram_free_mib")
-    others = max(0, int(total - free)) if total and free is not None else 0
+    others = max(0, int(total - free)) if total and free is not None else None
     extra = {"primary": VRAM_PRIMARY_MIB, "secondary": VRAM_SECONDARY_MIB}.get(choice, 0)
-    mib = int(math.ceil((VRAM_BASE_MIB + others + extra) / 256) * 256)
+    mib = int(math.ceil((VRAM_BASE_MIB + extra) / 256) * 256)
     if total:
         mib = min(mib, int(total * 0.5) // 256 * 256)   # never half the card or more: then the model needs another GPU
-    parts_en = [f"{VRAM_BASE_MIB / 1024:.1f} GiB for the driver", f"{others / 1024:.1f} GiB the other programs use now"]
-    parts_it = [f"{VRAM_BASE_MIB / 1024:.1f} GiB per il driver", f"{others / 1024:.1f} GiB che gli altri programmi usano ora"]
+    parts_en = [f"{VRAM_BASE_MIB / 1024:.1f} GiB for the driver"]
+    parts_it = [f"{VRAM_BASE_MIB / 1024:.1f} GiB per il driver"]
     if choice == "primary":
         parts_en.append(f"{extra / 1024:.1f} GiB for the main monitor (desktop, browsers)")
         parts_it.append(f"{extra / 1024:.1f} GiB per il monitor principale (desktop, browser)")
     elif choice == "secondary":
         parts_en.append(f"{extra / 1024:.2f} GiB for the secondary monitor when it is on")
         parts_it.append(f"{extra / 1024:.2f} GiB per il monitor secondario quando è acceso")
-    why = msg(f"{mib / 1024:.2f} GiB left free: " + " + ".join(parts_en) + ".",
-              f"{mib / 1024:.2f} GiB lasciati liberi: " + " + ".join(parts_it) + ".")
+    note_en = note_it = ""
+    if others is not None:
+        note_en = (f" The other programs use {others / 1024:.1f} GiB of the card now: not counted here, the experts "
+                   "take only the VRAM that is free when the model loads.")
+        note_it = (f" Gli altri programmi usano ora {others / 1024:.1f} GiB della scheda: qui non si contano, gli esperti "
+                   "prendono solo la VRAM libera quando il modello si carica.")
+    why = msg(f"{mib / 1024:.2f} GiB left free: " + " + ".join(parts_en) + "." + note_en,
+              f"{mib / 1024:.2f} GiB lasciati liberi: " + " + ".join(parts_it) + "." + note_it)
     return mib, why
 
 

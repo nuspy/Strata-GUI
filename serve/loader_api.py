@@ -667,7 +667,8 @@ def wizard_compute(svc, req: dict) -> dict:
     form, why = L.safe_values(m["prof"], snap, hardware.cpu_cores(), m["mtp"], m["model"], m["mmproj"], m["name"],
                               int(port), reserve_mib=reserve, reserve_why=why_r)
     p = L.plan(form, m["prof"], snap)
-    p["warnings"] += L.reserve_warnings(form, snap.get("gpu_processes"))
+    if display == "primary":                          # the reserve warnings are about the desktop on this card
+        p["warnings"] += L.reserve_warnings(form, snap.get("gpu_processes"))
     version = (getattr(svc.engine, "info", {}) or {}).get("version")
     slug = m["rec"]["slug"] if m["rec"] else svc.model
     fp = L.fingerprint(slug, form, version)
@@ -714,6 +715,9 @@ def wizard_post(svc, req: dict) -> tuple[int, dict]:
         return 500, {"error": {"type": "server_error", "message": f"not saved: {e}"}}
     return 400, {"error": {"type": "invalid_request_error", "message": "action: compute, measure or save",
                            "message_it": "action: compute, measure o save"}}
+
+
+MEASURE_SPECS = (3, 4, 6)          # the verify windows the wizard measures (4: the tested value)
 
 
 def _wjob(svc, **kw) -> None:
@@ -763,10 +767,11 @@ def _wait_loader(svc, timeout: float = 1800.0) -> dict:
 
 
 def _measure(svc, form: dict, share: float) -> None:
-    """Load each candidate (the computed settings; with MTP also a 6-token window: the engine takes --spec only when it
-    starts, so each one is a reload), compare the memory really left free with the share to keep (one context step
-    shorter and again when it is under it, at most twice), calibrate, keep the fastest, and load it."""
-    cands = [form] + ([{**form, "spec": 6}] if form.get("mtp") and form.get("spec") != 6 else [])
+    """Load each candidate (the computed settings with a verify window of 3, 4 and 6 tokens when the model has MTP:
+    the engine takes --spec only when it starts, so each one is a reload), compare the memory really left free with
+    the share to keep (one context step shorter and again when it is under it, at most twice), calibrate, keep the
+    fastest by the measured decode (a tie goes to the shorter window), and load it."""
+    cands = [{**form, "spec": s} for s in MEASURE_SPECS] if form.get("mtp") else [form]
     results = []
     try:
         for i, cand in enumerate(cands, 1):
@@ -820,7 +825,7 @@ def _measure(svc, form: dict, share: float) -> None:
                             "commit_real_gib": None if real is None else round(real / 1024, 1)})
             _wjob(svc, results=list(results))
         timed = [r for r in results if r["decode_plain"]]
-        best = max(timed, key=lambda r: (r["decode_plain"], r["decode_reasoning"] or 0)) if timed else results[0]
+        best = max(timed, key=lambda r: (round(r["decode_plain"], 1), -r["spec"])) if timed else results[0]
         if best["form"] != results[-1]["form"]:                     # the engine runs the last one: load the best
             _wjob(svc, message=L.msg("loading the fastest", "carico il più veloce"))
             code, _ = apply(svc, {"form": best["form"]})

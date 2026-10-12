@@ -165,14 +165,16 @@ Default exists; `python -m serve.loader_cli wizard` without a page) finds the se
    graphics (an Intel UHD 770 here), so the big card needs almost no VRAM for the desktop.
 2. **What to leave to other programs.** The share of the RAM and of the commit limit to keep free (15% proposed,
    10-50%; it becomes a per-user setting that the Loader and the scripts use; the page file never grows whatever the
-   share), and the VRAM to leave free: 0.5 GiB plus what the other programs hold on the card now, plus ~1.5 GiB when
-   the card drives the main monitor or ~0.4 GiB when it drives only a secondary one.
+   share), and the VRAM to leave free: 0.5 GiB, plus ~1.5 GiB when the card drives the main monitor or ~0.4 GiB
+   when it drives only a secondary one. What the other programs hold on the card now is shown but not added:
+   `--expert-cache auto` takes only the VRAM that is free when the model loads.
 3. **The model** chosen in the Loader, with the sampling its GGUF recommends.
 4. **The computed settings** ("Valori sicuri" with these answers), each with its reason, the plan and the speed.
 5. **Measure** (optional, 5-10 minutes, only while less than 75% of the commit limit is in use and with the model
    the server runs): loads the settings, compares the memory really left free with the share (one context step
-   shorter and again when it is under it, at most twice), calibrates, then the same with a 6-token window (the engine
-   takes `--spec` only at its start, so each candidate is a reload), keeps the faster and loads it. The table shows
+   shorter and again when it is under it, at most twice) and calibrates, with a verify window of 3, 4 and 6 tokens
+   (the engine takes `--spec` only at its start, so each candidate is a reload); it keeps the fastest by the measured
+   decode (a tie goes to the shorter window) and loads it. The table shows
    each candidate's speed, hit rate and the commit the engine really charges next to the plan's.
 6. **Save as Machine Default**: the load profile and the Chat preset "Machine Default" (the model's recommended
    sampling), both made the defaults, and the answers in `settings.json`.
