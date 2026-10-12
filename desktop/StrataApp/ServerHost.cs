@@ -1,5 +1,6 @@
 // The server's side of StrataPannello.exe: the Strata folder, the profiles and running servers (python -m serve.loader_cli),
-// the start (Avvia-Strata.ps1 bound to a kill-on-close Job Object, or the mock engine for tests), and the stop.
+// the start (Avvia-Strata.ps1 -perApp bound to a kill-on-close Job Object: the web server without the model, or the mock
+// engine for tests), the load, and the stop.
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.Http;
@@ -152,39 +153,54 @@ internal sealed class ServerHost : IDisposable
         return "powershell.exe";
     }
 
-    /// Avvia-Strata.ps1 with the profile, bound to this window's Job Object (closing the job ends the script, the
-    /// server and the engine); every line it prints goes to onLine.
     private static IEnumerable<string> ModelArgs(string? model, double? vramGb)
     {
         if (!string.IsNullOrEmpty(model)) { yield return "--model"; yield return model; }
         if (vramGb is double g) { yield return "--vram-libera"; yield return g.ToString(System.Globalization.CultureInfo.InvariantCulture); }
     }
 
-    public void Start(string profile, int port, string? model, double? vramGb, Action<string> onLine, Action<int> onExit)
+    // the address the server answers on, from its first lines: the script's "server web attivo ... su <url>", the
+    // server's own "ready: <url>v1"
+    private static readonly System.Text.RegularExpressions.Regex ReadyLine =
+        new(@"(?:server web attivo|ready:).*?http://127\.0\.0\.1:(\d+)/", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// The web server for this window, WITHOUT the model (the Loader loads it): Avvia-Strata.ps1 -perApp (the profile,
+    /// port, model and VRAM to leave free when given; else the defaults), bound to this window's Job Object (closing
+    /// the job ends the script, the server and the engine); every line it prints goes to onLine.  --mock: the mock
+    /// engine started directly (tests).  Port is known once the server says where it listens.
+    public void Start(string? profile, int? port, string? model, double? vramGb, Action<string> onLine, Action<int> onExit)
     {
-        Port = port; ProfileName = profile;
+        Port = port ?? 0; ProfileName = profile;
         job ??= new JobObject();
         ProcessStartInfo psi;
         if (opts.Mock)
         {
             psi = new ProcessStartInfo(Python);
-            foreach (var a in new[] { "-m", "serve.server", "--engine", "mock", "--config", BaseConfig, "--port", port.ToString() })
+            foreach (var a in new[] { "-m", "serve.server", "--engine", "mock", "--config", BaseConfig, "--port", (port ?? 7298).ToString(), "--lazy" })
                 psi.ArgumentList.Add(a);
             psi.Environment["PYTHONIOENCODING"] = "utf-8";
         }
         else
         {
             psi = new ProcessStartInfo(PowerShell());
-            foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"),
-                                      "--config", profile, "--port", port.ToString(), "-SenzaBrowser" }.Concat(ModelArgs(model, vramGb)))
-                psi.ArgumentList.Add(a);
+            var args = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"), "-perApp" };
+            if (!string.IsNullOrEmpty(profile)) { args.Add("--config"); args.Add(profile); }
+            if (port is int pt) { args.Add("--port"); args.Add(pt.ToString()); }
+            args.AddRange(ModelArgs(model, vramGb));
+            foreach (var a in args) psi.ArgumentList.Add(a);
         }
         psi.WorkingDirectory = Root; psi.UseShellExecute = false; psi.CreateNoWindow = true;
         psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
         psi.StandardOutputEncoding = Encoding.UTF8; psi.StandardErrorEncoding = Encoding.UTF8;
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        p.OutputDataReceived += (_, e) => { if (e.Data != null) onLine(e.Data); };
-        p.ErrorDataReceived += (_, e) => { if (e.Data != null) onLine(e.Data); };
+        void Seen(string line)
+        {
+            var m = ReadyLine.Match(line);
+            if (m.Success && Port == 0 && int.TryParse(m.Groups[1].Value, out int n)) Port = n;
+            onLine(line);
+        }
+        p.OutputDataReceived += (_, e) => { if (e.Data != null) Seen(e.Data); };
+        p.ErrorDataReceived += (_, e) => { if (e.Data != null) Seen(e.Data); };
         p.Exited += (_, _) => onExit(SafeExitCode(p));
         p.Start();
         job.Assign(p);                                    // before the server and the engine exist: they inherit it
@@ -194,12 +210,25 @@ internal sealed class ServerHost : IDisposable
 
     private static int SafeExitCode(Process p) { try { return p.ExitCode; } catch { return -1; } }
 
-    /// "Avvia solo server": the script in the background (-Sfondo), no window, no tray icon; not bound to this app.
+    /// --subito: load the model now (POST /load, what the Loader's "Carica" does without changes); true when loaded.
+    public async Task<bool> LoadNow()
+    {
+        try
+        {
+            using var body = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+            using var r = await http.PostAsync($"http://127.0.0.1:{Port}/load", body);
+            return r.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    /// "Avvia solo server": the script in the background (-server), no window, no tray icon; not bound to this app.
     public void StartHeadless(string profile, int port, string? model = null, double? vramGb = null)
     {
         var psi = new ProcessStartInfo(PowerShell()) { WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"),
-                                  "--config", profile, "--port", port.ToString(), "-Sfondo", "-SenzaBrowser" }.Concat(ModelArgs(model, vramGb)))
+                                  "-server", "--config", profile, "--port", port.ToString() }.Concat(ModelArgs(model, vramGb)))
             psi.ArgumentList.Add(a);
         Process.Start(psi);
     }

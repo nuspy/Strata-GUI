@@ -3,10 +3,12 @@ namespace StrataApp;
 
 internal sealed class Options
 {
-    public int? Port;                 // --porta N (tests and a second server): else the profile's port
+    public int? Port;                 // --porta / --port N (tests and a second server): else the profile's port
     public bool Mock;                 // --mock: the mock engine on --porta, started directly (no script, no model)
-    public string? Profile;           // --profilo "nome": else the default profile
-    public bool Now;                  // --subito: no profile chooser
+    public string? Profile;           // --profilo / --config "nome": else the default profile
+    public string? Model;             // --model "<shard 1 or name>": else the profile's / the default server model
+    public double? VramGb;            // --vram-libera GB: else the profile's
+    public bool Now;                  // --subito: load the model at once and open the chat (no Loader first)
     public bool Quit;                 // --spegni: tell the running StrataPannello.exe to switch Strata off (Spegni), then exit
     public string? Root;              // --root DIR: the Strata folder (else found upward from the exe)
     public string BaseConfig = "strata-orca-iq3_xxs.json";   // optional: without it the chosen model's settings write one
@@ -19,12 +21,18 @@ internal sealed class Options
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i].ToLowerInvariant();
+            if (a.Length > 1 && a[0] == '-' && a[1] != '-') a = "-" + a;   // one dash or two, as the scripts
             string? next = i + 1 < args.Length ? args[i + 1] : null;
             switch (a)
             {
                 case "--porta": case "--port": if (int.TryParse(next, out int p) && p is > 0 and < 65536) o.Port = p; i++; break;
                 case "--mock": o.Mock = true; break;
                 case "--profilo": case "--config": o.Profile = next; i++; break;
+                case "--model": case "--modello": o.Model = next; i++; break;
+                case "--vram-libera": case "--vram-free":
+                    if (double.TryParse(next?.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                                        System.Globalization.CultureInfo.InvariantCulture, out double g) && g >= 0) o.VramGb = g;
+                    i++; break;
                 case "--subito": o.Now = true; break;
                 case "--spegni": o.Quit = true; break;
                 case "--root": o.Root = next; i++; break;

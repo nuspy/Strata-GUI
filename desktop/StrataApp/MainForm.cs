@@ -1,5 +1,6 @@
-// The window: a loading screen while the server starts, then the web app in WebView2; the notification-area icon
-// keeps Strata running when the window is closed (Apri, Ricarica con altri parametri…, Avvia solo server…, Spegni).
+// The window: a short loading screen while the web server starts (without the model), then the web app in WebView2
+// opened on its Loader; the notification-area icon keeps Strata running when the window is closed (Apri, Ricarica con
+// altri parametri…, Avvia solo server…, Spegni).
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
@@ -19,7 +20,9 @@ internal sealed class MainForm : Form
     private readonly ProgressBar bar = new() { Style = ProgressBarStyle.Marquee, Dock = DockStyle.Top, Height = 8, MarqueeAnimationSpeed = 25 };
     private readonly TextBox log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 9.5f), BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(27, 31, 35), ForeColor = Color.FromArgb(230, 233, 236) };
     private readonly NotifyIcon tray = new();
-    private bool exiting, ready;
+    private bool exiting, ready, restarting;
+    private int generation;
+    private string? pendingForm;                       // the Loader's form across a restart for another model
 
     public MainForm(Options opts, ServerHost host, EventWaitHandle showSignal, EventWaitHandle quitSignal)
     {
@@ -77,6 +80,10 @@ internal sealed class MainForm : Form
     }
 
     // ------------------------------------------------------------------ start or attach
+    // The app is Strata's main interface: it starts the web server WITHOUT the model (Avvia-Strata.ps1 -perApp) and
+    // shows the web Loader as its start screen - the models folder, the model, the profiles, every setting, the VRAM
+    // to leave free, the predictions, "Valori sicuri" / "Machine Default", the configuration wizard, "Carica".  The old
+    // native start dialog (StartForm) is only the fallback when the web server cannot start.
     private async Task Begin()
     {
         int wanted = opts.Port ?? 7232;
@@ -84,11 +91,6 @@ internal sealed class MainForm : Form
         try { running = await Task.Run(() => host.Running(wanted)); }
         catch (Exception e) { Fail($"Non riesco a interrogare Strata ({e.Message}). Controlla la cartella .venv.", exit: true); return; }
         if (opts.Mock) running = running.Where(s => s.Port == wanted).ToList();
-        string? profile = opts.Profile;
-        int port = wanted;
-        string? model = null;
-        double? vramGb = null;
-        bool chosen = false;
         if (running.Count > 0)
         {
             var s = running[0];
@@ -104,55 +106,79 @@ internal sealed class MainForm : Form
             var r = TaskDialog.ShowDialog(this, page);
             if (r == attach) { host.Attach(s); await WaitAndShow(attached: true); return; }
             if (r != restart) { exiting = true; Close(); return; }
-            // "Cambia modello": the model first, then that server (only its own tree: unload, then its pid file / port)
-            using var pick = new StartForm(host, s.Profile ?? profile, s.Port, AppState.LastModel());
-            if (pick.ShowDialog(this) != DialogResult.OK) { exiting = true; Close(); return; }
+            // "Cambia modello": that server stops (only its own tree: unload, then its pid file / port), then this
+            // window starts its own and the Loader picks the model
             title.Text = "Spengo il server attuale…";
             host.Attach(s);
             await host.Stop();
-            profile = pick.ProfileName; port = pick.Port; model = pick.ModelId; vramGb = pick.VramGb;
-            chosen = true;
+            await StartOwn(opts.Profile ?? s.Profile, s.Port, opts.Model, opts.VramGb);
+            return;
         }
-        if (!chosen && (!opts.Now || profile == null))
-        {
-            using var f = new StartForm(host, profile, opts.Port, AppState.LastModel());
-            if (f.ShowDialog(this) != DialogResult.OK) { exiting = true; Close(); return; }
-            profile = f.ProfileName; port = f.Port; model = f.ModelId; vramGb = f.VramGb;
-            if (f.Headless)
-            {
-                AppState.SetLastModel(model);
-                host.StartHeadless(profile!, port, model, vramGb);
-                MessageBox.Show(this, $"Il server parte in sfondo con il profilo «{profile}» sulla porta {port}, senza finestra.\n\n" +
-                                      $"Indirizzo: http://127.0.0.1:{port}/  (controllo: /health)\nPer fermarlo: Ferma-Strata.ps1 --port {port}",
-                                "Strata - solo server", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                exiting = true; Close(); return;
-            }
-        }
-        if (!opts.Mock)
-        {
-            title.Text = "Controllo memoria e VRAM…";
-            sub.Text = $"Profilo «{profile}» · porta {port}: gli stessi controlli del Loader (15% della RAM e del commit liberi).";
-            string? problem = await Task.Run(() => host.Check(profile!, port, model, vramGb));
-            if (problem != null)
-            {
-                MessageBox.Show(this, "Strata non si avvia con questo profilo:\n\n" + problem, "Strata - memoria insufficiente",
-                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                exiting = true; Close(); return;
-            }
-        }
+        await StartOwn(opts.Profile, opts.Port, opts.Model, opts.VramGb);
+    }
+
+    private async Task StartOwn(string? profile, int? port, string? model, double? vramGb)
+    {
         title.Text = "Avvio di Strata…";
-        sub.Text = $"Profilo «{profile}» · porta {port}. Il modello si carica in un minuto o due; chiudere questa finestra lo lascia acceso nell'area di notifica.";
+        sub.Text = "Avvio il server web senza caricare il modello (pochi secondi): poi lo scegli e lo carichi nel Loader. " +
+                   "Chiudere questa finestra lascia Strata acceso nell'area di notifica.";
+        loading.Visible = true; web.Visible = false; bar.Visible = true;
         if (model != null) AppState.SetLastModel(model);
-        host.Start(profile!, port, model, vramGb, Line, code => BeginInvoke(() => OnExit(code)));
+        int gen = ++generation;                           // an earlier server's exit (a restart) is not this one's
+        host.Start(profile, port, model, vramGb, Line, code => BeginInvoke(() => OnExit(gen, code)));
         await WaitAndShow(attached: false);
     }
 
-    private void OnExit(int code)
+    private void OnExit(int gen, int code)
     {
-        if (exiting) return;
-        Fail(ready ? $"Il server Strata si è chiuso (codice {code})." :
-             $"Strata non è partito (codice {code}).\n\n" + string.Join("\n", log.Lines.Where(l => l.Contains("[X]")).TakeLast(8)),
-             exit: true);
+        if (exiting || gen != generation) return;
+        if (!ready) { _ = FallBack(code); return; }
+        Fail($"Il server Strata si è chiuso (codice {code}).", exit: true);
+    }
+
+    /// The web server did not start (no model yet, a model to prepare, a missing file, the port taken...): the native
+    /// start dialog with the reason; its choice starts the server again.  The script's whole log stays in this window.
+    private async Task FallBack(int code)
+    {
+        var reasons = log.Lines.Where(l => l.Contains("[X]")).Select(l => l.Replace("[X]", "").Trim()).TakeLast(8).ToList();
+        string problem = $"Il server web di Strata non è partito (codice {code})" +
+                         (reasons.Count > 0 ? ":\n• " + string.Join("\n• ", reasons) : ".") +
+                         "\nIl log completo è nella finestra dietro questa. Scegli qui la cartella, il modello o il profilo e riprova.";
+        ShowWindow();
+        bar.Visible = false;
+        title.Text = "Strata non è partito";
+        using var f = new StartForm(host, opts.Profile, opts.Port, AppState.LastModel(), problem: problem);
+        if (f.ShowDialog(this) != DialogResult.OK) { exiting = true; tray.Visible = false; Close(); return; }
+        if (f.Headless)
+        {
+            AppState.SetLastModel(f.ModelId);
+            host.StartHeadless(f.ProfileName!, f.Port, f.ModelId, f.VramGb);
+            MessageBox.Show(this, $"Il server parte in sfondo con il profilo «{f.ProfileName}» sulla porta {f.Port}, senza finestra.\n\n" +
+                                  $"Indirizzo: http://127.0.0.1:{f.Port}/  (controllo: /health)\nPer fermarlo: Ferma-Strata.ps1 --port {f.Port}",
+                            "Strata - solo server", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            exiting = true; tray.Visible = false; Close(); return;
+        }
+        log.Clear();
+        await StartOwn(f.ProfileName, f.Port, f.ModelId, f.VramGb);
+    }
+
+    /// The Loader saved another model: the server reads its tokenizer and name when it starts, so it starts again (the
+    /// page applies the rest of its form once it is back).
+    private async Task Restart(string? model, int? port)
+    {
+        if (restarting || exiting) return;
+        restarting = true;
+        try
+        {
+            ShowWindow();
+            web.Visible = false; loading.Visible = true; bar.Visible = true;
+            title.Text = "Riavvio Strata con il nuovo modello…";
+            sub.Text = "Il server legge il tokenizer e il nome del modello quando parte: lo riavvio, poi il Loader carica il modello.";
+            await host.Stop();
+            ready = false;
+        }
+        finally { restarting = false; }
+        await StartOwn(null, port ?? host.Port, model, null);
     }
 
     private void Fail(string message, bool exit)
@@ -164,21 +190,36 @@ internal sealed class MainForm : Form
 
     private async Task WaitAndShow(bool attached)
     {
+        // the web server answers in a few seconds (its checks first: up to a few minutes on a slow disk); the model is
+        // not loaded - the Loader loads it - unless --subito asks for it now
         var start = DateTime.Now;
+        int gen = generation;
         bool up = false;
-        while (!exiting && (DateTime.Now - start).TotalMinutes < 30)
+        while (!exiting && gen == generation && (DateTime.Now - start).TotalMinutes < 10)
         {
-            var (u, loaded) = await host.Health();
-            up = u;
-            if (up && (loaded || attached || opts.Mock)) break;
-            await Task.Delay(1000);
+            if (host.Port > 0) { (up, _) = await host.Health(); if (up) break; }
+            await Task.Delay(500);
         }
-        if (!up || exiting) return;
-        await ShowWeb();
+        if (!up || exiting || gen != generation) return;
+        if (opts.Now && !attached)
+        {
+            title.Text = "Carico il modello…";
+            sub.Text = $"--subito: il modello si carica adesso (un minuto o due), poi si apre la chat. Server: http://127.0.0.1:{host.Port}/";
+            await host.LoadNow();
+        }
+        await ShowWeb(attached || opts.Now ? "" : "#loader");
     }
 
-    private async Task ShowWeb()
+    private async Task ShowWeb(string hash)
     {
+        var url = $"http://127.0.0.1:{host.Port}/{hash}";
+        if (web.CoreWebView2 != null)                    // a restart: the same view, the new server
+        {
+            web.CoreWebView2.Navigate(url);
+            web.Visible = true; loading.Visible = false; ready = true;
+            tray.Text = $"Strata · porta {host.Port}";
+            return;
+        }
         try
         {
             string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Strata", "WebView2");
@@ -190,7 +231,6 @@ internal sealed class MainForm : Form
         {
             // no WebView2 runtime (Windows 10 without Edge's runtime, a damaged install): the browser instead
             ShowWindow();
-            var url = $"http://127.0.0.1:{host.Port}/";
             if (MessageBox.Show(this, "WebView2 non è disponibile (" + e.Message + ").\n\nStrata è acceso: aprirlo nel browser?\n" +
                                       $"({url} - per la finestra integrata installa «Microsoft Edge WebView2 Runtime»)",
                                 "Strata", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
@@ -213,13 +253,45 @@ internal sealed class MainForm : Form
             try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch { }
         };
         core.DocumentTitleChanged += (_, _) => Text = core.DocumentTitle is { Length: > 0 } t && t != "Strata" ? $"Strata - {t}" : "Strata";
-        web.Source = new Uri($"http://127.0.0.1:{host.Port}/");
+        core.WebMessageReceived += async (_, e) => await OnPageMessage(e);
+        core.NavigationCompleted += (_, _) =>      // after a restart: the page loads the rest of its form
+        {
+            if (pendingForm == null) return;
+            string f = pendingForm;
+            pendingForm = null;
+            core.PostWebMessageAsJson("{\"type\":\"pendingForm\",\"form\":" + f + "}");
+        };
+        web.Source = new Uri(url);
         web.Visible = true;
         loading.Visible = false;
         ready = true;
         tray.Text = $"Strata · porta {host.Port}";
     }
 
+    /// What the page asks the app (serve/web/loader.js, only inside this window): the native folder picker, and a
+    /// restart when the Loader saved another model.
+    private async Task OnPageMessage(CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        JsonElement m;
+        try { using var doc = JsonDocument.Parse(e.WebMessageAsJson); m = doc.RootElement.Clone(); }
+        catch { return; }
+        string? type = m.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+        if (type == "pickFolder")
+        {
+            using var d = new FolderBrowserDialog { Description = "La cartella dei modelli GGUF", UseDescriptionForTitle = true, ShowNewFolderButton = false };
+            if (m.TryGetProperty("initial", out var ini) && ini.ValueKind == JsonValueKind.String && Directory.Exists(ini.GetString()))
+                d.InitialDirectory = ini.GetString()!;
+            string? path = d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
+            web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "folder", path }));
+        }
+        else if (type == "restart")
+        {
+            string? model = m.TryGetProperty("model", out var mo) && mo.ValueKind == JsonValueKind.String ? mo.GetString() : null;
+            int? port = m.TryGetProperty("port", out var po) && po.ValueKind == JsonValueKind.Number ? po.GetInt32() : null;
+            pendingForm = m.TryGetProperty("form", out var fo) && fo.ValueKind == JsonValueKind.Object ? fo.GetRawText() : null;
+            await Restart(model, port);
+        }
+    }
     private void OpenLoader()
     {
         if (ready) _ = web.CoreWebView2?.ExecuteScriptAsync("location.hash = 'loader'");

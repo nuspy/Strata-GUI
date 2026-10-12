@@ -1,5 +1,7 @@
-// The start dialog: the models folder (asked first while it is not set), the model (with its status for Strata),
+// The native start dialog, now only the fallback when the web server cannot start (the reason on top) and the tray's
+// "Avvia solo server": the models folder (asked first while it is not set), the model (with its status for Strata),
 // the load profile (with its summary), the VRAM to leave free, the port; start with the window, or the server only.
+// Everything else (and the same again) is in the web Loader that the app shows as its start screen.
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -87,7 +89,8 @@ internal sealed class StartForm : Form
     private ModelsState? state;
     private bool vramTouched, loading;
 
-    public StartForm(ServerHost host, string? wanted, int? portOverride, string? lastModel, bool headlessOnly = false)
+    public StartForm(ServerHost host, string? wanted, int? portOverride, string? lastModel, bool headlessOnly = false,
+                     string? problem = null)
     {
         this.host = host; this.wanted = wanted; this.portOverride = portOverride; this.lastModel = lastModel;
         HeadlessOnly = headlessOnly;
@@ -124,6 +127,10 @@ internal sealed class StartForm : Form
 
         Label H(string t) => new() { Text = t, AutoSize = true, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), Padding = new Padding(0, 10, 0, 4) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        if (problem != null)
+            grid.Controls.Add(new Label { Text = problem, AutoSize = true, MaximumSize = new Size(800, 0), Padding = new Padding(10),
+                                          BackColor = Color.FromArgb(253, 236, 238), ForeColor = Color.FromArgb(140, 20, 36),
+                                          AccessibleRole = AccessibleRole.Alert });
         grid.Controls.Add(folderBox);
         grid.Controls.Add(H("Modello"));
         grid.Controls.Add(models);
