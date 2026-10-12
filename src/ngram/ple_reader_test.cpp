@@ -310,11 +310,12 @@ void ple_ram_budget() {
     const uint64_t full = ng::ple_ram_full_bytes(192, 320001536ull * 90);
     CHECK(full % 4096 == 0 && full >= 320001536ull * 90 + 192 && full < 320001536ull * 90 + 192 + 4096, "full bytes %llu",
           (unsigned long long) full);
-    const auto budget = [&](double avail_gib, double commit_gib = -1) {
+    const auto budget = [&](double avail_gib, double commit_gib = -1, double limit_gib = 0) {
         ng::PleRamBudget b;
         b.total_phys = 128 * G;
         b.avail_phys = (uint64_t) (avail_gib * (double) G);
         b.commit_avail = commit_gib < 0 ? ~0ull : (uint64_t) (commit_gib * (double) G);
+        b.commit_limit = (uint64_t) (limit_gib * (double) G);
         b.planned = G;
         return b;
     };
@@ -331,6 +332,8 @@ void ple_ram_budget() {
         {"auto, the commit headroom decides", req(M::Auto), budget(100, 30), K::Cache, 8 * G, false},
         // 12/10/2026 on the 14900K: 46.3 GiB available but only 20.4 GiB of commit left -> no tier (was 16 GiB)
         {"auto, commit nearly full", req(M::Auto), budget(46.3, 20.4), K::Off, 0, false},
+        // with the commit limit known (143.6 GiB here) its 15% (21.5 GiB) is kept free: 30 - 21.5 - 1 = 7.5 -> 4 GiB
+        {"auto, 15% of the commit limit", req(M::Auto), budget(100, 30, 143.6), K::Cache, 4 * G, false},
         {"full, fits", req(M::Full), budget(60), K::Full, full, false},
         {"full, lowered", req(M::Full), budget(40), K::Cache, 16 * G, true},
         {"4 GiB, fits", req(M::Bytes, 4 * G), budget(30), K::Cache, 4 * G, false},

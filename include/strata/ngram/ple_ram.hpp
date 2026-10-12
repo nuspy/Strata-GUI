@@ -49,8 +49,9 @@ struct PleRamBudget {
     uint64_t total_phys = 0;         ///< the PC's physical RAM
     uint64_t avail_phys = 0;         ///< physical RAM available now
     uint64_t commit_avail = ~0ull;   ///< commit headroom now (limit - charged); ~0 = no limit known
+    uint64_t commit_limit = 0;       ///< the commit limit (RAM + page file); 0 = not known
     uint64_t planned = 0;            ///< what the engine has still to allocate (not in `avail_phys` yet)
-    double reserve_frac = 0.15;      ///< share of `total_phys` that stays free
+    double reserve_frac = 0.15;      ///< share of `total_phys` (and of `commit_limit` on the commit) that stays free
 };
 /// RAM the tier may take: min(avail - reserve - planned, commit headroom - planned), 0 when there is none.
 uint64_t ple_ram_room(const PleRamBudget& b);

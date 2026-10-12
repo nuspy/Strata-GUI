@@ -6899,6 +6899,7 @@ int main(int argc, char** argv) {
         const bool known = strata::core::detail::host_available_memory(hm) && pb.total_phys > 0;
         pb.avail_phys = hm.available;
         pb.commit_avail = hm.commit;
+        pb.commit_limit = hm.commit_limit;
         if (hm.cgroup_limit != ~uint64_t{0}) pb.total_phys = std::min(pb.total_phys, hm.cgroup_limit);
         pb.planned = 1ull << 30;   // the engine's later host buffers (prompt staging, the CPU prefill share's)
         std::string off_why;
