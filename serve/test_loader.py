@@ -267,6 +267,54 @@ class Stores(unittest.TestCase):
         self.assertIsNone(L.best_calibration(data, "other", "a"))
 
 
+class Cli(unittest.TestCase):
+    """serve/loader_cli.py, what Avvia-Strata.ps1 asks: a profile by name (or the default), the port override, the
+    same checks as the page, and the derived run config next to the base one."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"STRATA_LOADER_DATA": self.dir.name})
+        self.env.start()
+        self.base = Path(self.dir.name) / "strata-orca.json"
+        self.base.write_text(json.dumps({**CFG, "log": str(Path(self.dir.name) / "strata-orca.log")}), encoding="utf-8")
+        from serve import loader_cli
+        self.cli = loader_cli
+        roomy = {"vram_total_mib": 32607, "vram_free_mib": 30000, "loaded": False,
+                 "mem": {**MEM, "avail_phys": int(100 * GIB), "commit_avail": int(110 * GIB)}}
+        self.snap = mock.patch.object(loader_cli, "snapshot_now", lambda gpu=0: roomy)
+        self.snap.start()
+
+    def tearDown(self):
+        self.snap.stop()
+        self.env.stop()
+        self.dir.cleanup()
+
+    def test_default_named_port_and_unknown(self):
+        code, out = self.cli.resolve(self.base, None, None, False)
+        self.assertEqual((code, out["profile"], out["port"]), (0, "Valori sicuri", 7232))
+        self.assertTrue(Path(out["config"]).name.endswith(".run-7232.json"))
+        items = L.store_action("profiles", {"action": "save", "name": "Corto", "data": {"form": {
+            **L.form_from_config(CFG), "max_context": 32768, "port": 7300, "ple_ram": "off"}}})
+        L.store_action("profiles", {"action": "set_default", "id": items[0]["id"]}, [L.safe_profile({})])
+        code, out = self.cli.resolve(self.base, None, None, False)       # the default chosen in the page
+        self.assertEqual((code, out["profile"], out["port"]), (0, "Corto", 7300))
+        cfg = json.loads(Path(out["config"]).read_text(encoding="utf-8"))
+        self.assertEqual(cfg["args"][cfg["args"].index("--max-context") + 1], "32768")
+        self.assertTrue(cfg["log"].endswith("strata-orca-7300.log"))      # two servers, two engine logs
+        code, out = self.cli.resolve(self.base, "corto", 7400, True)        # names ignore case; --port wins
+        self.assertEqual((code, out["port"]), (0, 7400))
+        self.assertNotIn("config", out)                                     # --check-only writes nothing
+        code, out = self.cli.resolve(self.base, "Nessuno", None, False)
+        self.assertEqual(code, 1)
+        self.assertIn("Profili disponibili: Valori sicuri, Corto", out["error_it"])
+
+    def test_does_not_fit(self):
+        with mock.patch.object(self.cli, "snapshot_now", lambda gpu=0: snap_today(loaded=False, vram_free_mib=3000)):
+            code, out = self.cli.resolve(self.base, None, None, False)
+        self.assertEqual(code, 2)
+        self.assertTrue(any("VRAM" in x for x in out["problems_it"]))
+
+
 class Http(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

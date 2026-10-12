@@ -8,9 +8,16 @@
     3. termina il server; il motore e l'encoder, legati al server da un Job Object, terminano con lui
        (se dopo 60 secondi ci sono ancora, li termina);
     4. controlla che non resti nessun motore e che la RAM sia tornata disponibile.
+
+.PARAMETER Port
+    La porta del server da fermare (anche --port N; predefinita: quella della configurazione, 7232).  Con piu'
+    server attivi si fermano solo quello sulla porta e il suo motore.
 #>
 [CmdletBinding()]
-param()
+param(
+    [int]$Port = 0,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto
+)
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -18,6 +25,17 @@ $ErrorActionPreference = 'Stop'
 $Root       = $PSScriptRoot
 $ConfigPath = Join-Path $Root 'strata-orca-iq3_xxs.json'
 $PidFile    = Join-Path $Root 'logs\strata-orca.pid'
+$altri = @($Resto | Where-Object { $_ })
+for ($i = 0; $i -lt $altri.Count; $i++) {
+    $x = [string]$altri[$i]
+    if ($x -match '^--?port=(\d+)$') { $Port = [int]$Matches[1] }
+    elseif ($x -match '^--?port$' -and $i + 1 -lt $altri.Count) { $Port = [int]$altri[$i + 1]; $i++ }
+    else { Write-Host "  [X]   argomento sconosciuto: $x (si usa -Port/--port N)" -ForegroundColor Red; exit 1 }
+}
+if ($PSBoundParameters.ContainsKey('Port') -or $Port -ne 0) {
+    if ($Port -lt 1 -or $Port -gt 65535) { Write-Host "  [X]   porta non valida: $Port (da 1 a 65535)" -ForegroundColor Red; exit 1 }
+    if ($Port -ne 7232) { $PidFile = Join-Path $Root "logs\strata-orca-$Port.pid" }
+}
 
 function Scrivi([string]$testo, [string]$colore = 'Gray') { Write-Host $testo -ForegroundColor $colore }
 function Ok([string]$t)      { Scrivi "  [ok]  $t" 'Green' }
@@ -40,10 +58,15 @@ function RamDisponibileGiB {
     $os = Get-CimInstance Win32_OperatingSystem
     return [math]::Round([double]$os.FreePhysicalMemory / 1MB, 1)
 }
+$script:mieiMotori = $null          # con il server noto: solo i SUOI motori (altri server possono essere attivi)
 function Motori {
     # i motori di QUESTA cartella (strata.exe, strata-vision.exe), anche se rimasti senza server
-    return @(Get-CimInstance Win32_Process -Filter "Name='strata.exe' OR Name='strata-vision.exe'" |
-             Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+    $tutti = @(Get-CimInstance Win32_Process -Filter "Name='strata.exe' OR Name='strata-vision.exe'" |
+               Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+    if ($null -ne $script:mieiMotori) { return @($tutti | Where-Object { $script:mieiMotori -contains [int]$_.ProcessId }) }
+    # senza un server noto: solo gli ORFANI (il loro server non c'e' piu'). Il motore di un altro server Strata
+    # ancora vivo (un'altra porta) non si tocca mai.
+    return @($tutti | Where-Object { -not (E-Server-Strata ([int]$_.ParentProcessId)) })
 }
 function Processo-In-Ascolto([int]$porta) {
     try {
@@ -60,12 +83,13 @@ function E-Server-Strata([int]$id) {
 }
 
 Scrivi ''
-Scrivi '=== Ferma Strata ===' 'Cyan'
+Scrivi "=== Ferma Strata$(if ($Port) { " (porta $Port)" }) ===" 'Cyan'
 $Porta = 7232
 try {
     $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($cfg.PSObject.Properties['port'] -and $cfg.port) { $Porta = [int]$cfg.port }
 } catch { }
+if ($Port) { $Porta = $Port }
 
 # ------------------------------------------------------------------ 1. trova il server
 $serverPid = $null
@@ -85,6 +109,11 @@ if (-not $serverPid) {
     elseif ($ascolta) {
         Avviso "sulla porta $Porta ascolta un altro programma (PID $ascolta): non e' Strata, non lo tocco."
     }
+}
+if ($serverPid) {
+    # i motori figli di questo server: gli unici da aspettare o terminare
+    $script:mieiMotori = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$serverPid" |
+                           Where-Object { $_.Name -in @('strata.exe', 'strata-vision.exe') } | ForEach-Object { [int]$_.ProcessId })
 }
 $motori = @(Motori)
 if (-not $serverPid -and $motori.Count -eq 0) {

@@ -96,7 +96,7 @@ SEED_CALIBRATION = {
 SAFE_DEFAULTS = {
     "kv": "q4_0", "max_context": 262144, "kv_resident": 0, "prefill": "auto", "mtp": True, "spec": 4,
     "spec_min_p": 0.5, "expert_cache": "auto", "vram_reserve_mib": 6144, "ple_ram": "auto", "pool_workers": 15,
-    "parallel": 1, "vision": False,
+    "parallel": 1, "vision": False, "port": 7232,
 }
 SAFE_WHY = {
     "max_context": ("The model's whole trained context: 262,144 tokens.",
@@ -233,6 +233,7 @@ def form_from_config(cfg: dict) -> dict:
         "pool_workers": int(_arg(a, "--pool-workers") or 0),
         "parallel": int(par) if isinstance(par, int) and not isinstance(par, bool) and par > 1 else 1,
         "conversation_cache_mib": int(_arg(a, "--conversation-cache-mib") or 0),
+        "port": int(cfg.get("port") or 7232) if str(cfg.get("port") or 7232).isdigit() else 7232,
         "vision": bool(cfg.get("vision")) or "--vision" in a,
         "mmproj": default_mmproj(cfg),
     }
@@ -314,6 +315,7 @@ def validate(form: dict, cpus: int | None = None) -> dict:
                            "richieste in parallelo")
     out["conversation_cache_mib"] = _int("conversation_cache_mib", f.get("conversation_cache_mib") or 0, 0, 1 << 20,
                                          "conversation cache (MiB)", "cache delle conversazioni (MiB)")
+    out["port"] = _int("port", f.get("port") or 7232, 1, 65535, "port", "porta")
     vision = f.get("vision", False)
     if not isinstance(vision, bool):
         raise LoaderError("vision", "true or false", "vero o falso")
@@ -352,6 +354,8 @@ def apply_form(cfg: dict, form: dict) -> tuple[dict, list[str]]:
     a = _set_arg(a, "--conversation-cache-mib", form["conversation_cache_mib"] or None)
     a = _set_arg(a, "--batch", None)
     a = _set_arg(a, "--slots", None)
+    if form.get("port") and form["port"] != new.get("port"):
+        new["port"] = form["port"]                   # used from the server's next start (Avvia-Strata.ps1, the app)
     if form["parallel"] > 1:
         new["parallel"] = form["parallel"]
     else:
@@ -372,8 +376,9 @@ def apply_form(cfg: dict, form: dict) -> tuple[dict, list[str]]:
     new["args"] = a
     changed = sorted({x for x in set(a) ^ set(before) if x.startswith("--")} |
                      {x for x in a if x.startswith("--") and _arg(a, x) != _arg(before, x)})
-    if cfg.get("parallel") != new.get("parallel"):
-        changed.append("parallel")
+    for key in ("parallel", "port"):
+        if cfg.get(key) != new.get(key):
+            changed.append(key)
     if bool(cfg.get("vision")) != bool(new.get("vision")):
         changed.append("vision")
     return new, changed
@@ -475,6 +480,21 @@ def memory_status() -> dict:
                 "commit_avail": vm.available + sw.free}
     except Exception:  # noqa: BLE001 - no psutil: nothing known
         return {}
+
+
+def nvml_vram(index: int = 0) -> tuple[int | None, int | None]:
+    """(free, total) MiB of the GPU from NVML, (None, None) when it cannot be read."""
+    try:
+        from serve.telemetry import _Nvml
+        nv = _Nvml(index)
+        if not nv.ok():
+            return None, None
+        m = nv.Mem()
+        if nv.lib.nvmlDeviceGetMemoryInfo(nv.dev, ctypes.byref(m)) != 0:
+            return None, None
+        return int(m.free >> 20), int(m.total >> 20)
+    except Exception:  # noqa: BLE001 - no NVIDIA driver
+        return None, None
 
 
 def process_memory(pid: int | None) -> dict:
@@ -808,11 +828,26 @@ def load_store(kind: str) -> list[dict]:
         return []
 
 
-def _write_store(kind: str, items: list[dict]) -> None:
+def default_id(kind: str = "profiles") -> str:
+    """The load profile marked as the default (Avvia-Strata.ps1 without --config, the desktop app): "Valori sicuri"
+    until another one is chosen (or when the chosen one was deleted)."""
+    try:
+        d = json.loads(store_path(kind).read_text(encoding="utf-8")).get("default")
+    except (OSError, ValueError, AttributeError):
+        d = None
+    if d and any(x.get("id") == d for x in load_store(kind)):
+        return d
+    return SAFE_PROFILE_ID
+
+
+def _write_store(kind: str, items: list[dict], default: str | None = None) -> None:
     path = store_path(kind)
     path.parent.mkdir(parents=True, exist_ok=True)
+    doc = {"version": 1, "items": items}
+    if kind == "profiles":
+        doc["default"] = default if default is not None else default_id(kind)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"version": 1, "items": items}, indent=1, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -841,6 +876,14 @@ def store_action(kind: str, req: dict, builtin: list[dict] | None = None) -> lis
     items = load_store(kind)
     action = req.get("action")
     ids = {x.get("id") for x in builtin or []}
+    if action == "set_default":
+        if kind != "profiles":
+            raise LoaderError("action", "only a load profile can be the default", "solo un profilo di carico può essere predefinito")
+        target = req.get("id")
+        if target not in ids and not any(x.get("id") == target for x in items):
+            raise LoaderError("id", "no such profile", "profilo inesistente")
+        _write_store(kind, items, target)
+        return items
 
     def new_id():
         return f"{kind[:-1]}-{int(time.time() * 1000):x}-{len(items)}"

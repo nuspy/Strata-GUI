@@ -94,7 +94,7 @@ def predict(svc, cfg: dict, form: dict) -> dict:
     snap = snapshot(svc, cfg, prof)
     p = L.plan(v, prof, snap)
     fp, cal = _calibration(svc, v)
-    return {"form": v, "plan": p, "speed": L.predict_speed(v, p, prof, cal, fp)}
+    return {"form": v, "plan": p, "speed": L.predict_speed(v, p, prof, cal, fp), "slot_mib": round(prof["slot_mib"], 4)}
 
 
 def vision_info(cfg: dict) -> dict:
@@ -127,6 +127,7 @@ def view(svc) -> tuple[int, dict]:
     fp, cal = _calibration(svc, running)
     return 200, {
         "file": Path(svc.config_path).name, "model": svc.model, "loaded": svc.loaded(),
+        "server_port": getattr(svc, "http_port", None),
         "engine": {k: info.get(k) for k in ("version", "kv", "context", "expert_slots", "expert_cache_mib",
                                              "vram_free_mib", "arena_mib", "spec", "pool_workers")},
         "saved": saved, "running": running, "differs": {k: v for k, v in saved.items() if running.get(k) != v},
@@ -252,7 +253,7 @@ def apply(svc, body: dict) -> tuple[int, dict]:
     if bak:
         print(f"[strata] loader: {', '.join(changed)} changed in {Path(svc.config_path).name} (the earlier file: "
               f"{bak.name})", flush=True)
-    restart = "vision" in changed                        # the image encoder starts with the server
+    restart = "vision" in changed or changed == ["port"]  # the image encoder and the port: from the next start
     if restart:
         _set_job(svc, phase="ready", finished=time.time(),
                  message=L.msg("saved; restart Strata to start the image encoder",
@@ -281,7 +282,7 @@ def profiles(svc, req: dict | None = None) -> tuple[int, dict]:
         return 400, e.body()
     except OSError as e:
         return 500, {"error": {"type": "server_error", "message": f"the profiles cannot be written: {e}"}}
-    return 200, {"items": [safe, *items], "file": str(L.store_path("profiles"))}
+    return 200, {"items": [safe, *items], "default": L.default_id(), "file": str(L.store_path("profiles"))}
 
 
 def presets(req: dict | None = None) -> tuple[int, dict]:

@@ -27,6 +27,17 @@
 .PARAMETER TimeoutMinuti
     Quanto aspettare che il server risponda (predefinito 10 minuti).
 
+.PARAMETER Config
+    Il profilo di carico da usare (il nome scritto nel Loader della pagina web o dell'app; anche --config "nome").
+    Senza: il profilo predefinito scelto nel Loader ("Valori sicuri" finche' non se ne sceglie un altro).
+    Un nome sconosciuto elenca i profili disponibili ed esce con 1.
+
+.PARAMETER Port
+    La porta del server (1-65535; anche --port N): vince su quella del profilo.
+
+.PARAMETER SenzaBrowser
+    Non apre il browser (l'app di Windows e gli agenti: "Avvia solo server" = -Sfondo -SenzaBrowser).
+
 .PARAMETER VerificaJob
     Diagnostica: invece di Strata avvia un processo finto innocuo (python che dorme, con un figlio) legato
     alla finestra nello stesso modo, per verificare che chiudendo la finestra muoia tutto. Nessun controllo
@@ -34,13 +45,23 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\Avvia-Strata.ps1 -Prova
+
+.EXAMPLE
+    pwsh -File .\Avvia-Strata.ps1 --config "Contesto corto" --port 7300 -Sfondo -SenzaBrowser
+
+    Se un server Strata di questa cartella e' gia' attivo (su qualunque porta) non ne avvia un altro: dice indirizzo,
+    profilo e modello ed esce con 0.  Agenti: docs/WINDOWS_APP.md.
 #>
 [CmdletBinding()]
 param(
     [switch]$Prova,
     [switch]$Sfondo,
     [int]$TimeoutMinuti = 10,
-    [switch]$VerificaJob
+    [switch]$VerificaJob,
+    [string]$Config,
+    [int]$Port = 0,
+    [switch]$SenzaBrowser,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Resto
 )
 
 Set-StrictMode -Version 2.0
@@ -57,6 +78,21 @@ $ArenaGiBDefault = 49.8      # docs/ORCA.md: l'arena degli esperti; si legge dal
 $BufferGiB       = 6.0       # buffer del motore, bozza MTP e runtime oltre all'arena
 $QuotaLiberaRam  = 0.15      # 15% della RAM fisica resta sempre libera
 $VramMinGiB      = 6.0
+
+# --config / --port anche nelle forme --config=nome, --port=N (PowerShell lega da solo "--config nome")
+$altri = @($Resto | Where-Object { $_ })
+for ($i = 0; $i -lt $altri.Count; $i++) {
+    $x = [string]$altri[$i]
+    if ($x -match '^--?config=(.*)$') { $Config = $Matches[1] }
+    elseif ($x -match '^--?port=(.*)$') { $Port = [int]$Matches[1] }
+    elseif ($x -match '^--?(config|port)$' -and $i + 1 -lt $altri.Count) {
+        if ($Matches[1] -eq 'config') { $Config = [string]$altri[$i + 1] } else { $Port = [int]$altri[$i + 1] }
+        $i++
+    } else { Write-Host "  [X]   argomento sconosciuto: $x (si usano -Config/--config, -Port/--port, -Sfondo, -Prova)" -ForegroundColor Red; exit 1 }
+}
+if ($PSBoundParameters.ContainsKey('Port') -or $Port -ne 0) {
+    if ($Port -lt 1 -or $Port -gt 65535) { Write-Host "  [X]   porta non valida: $Port (da 1 a 65535)" -ForegroundColor Red; exit 1 }
+}
 
 # ------------------------------------------------------------------ utilita'
 function Scrivi([string]$testo, [string]$colore = 'Gray') { Write-Host $testo -ForegroundColor $colore }
@@ -185,6 +221,7 @@ function Processo-In-Ascolto([int]$porta) {
 }
 
 function Apri-Browser([string]$url) {
+    if ($SenzaBrowser) { return }
     try { Start-Process $url | Out-Null; Ok "browser aperto su $url" }
     catch { Avviso "non riesco ad aprire il browser: apri tu $url" }
 }
@@ -280,18 +317,78 @@ foreach ($k in $controlli.Keys) {
 if ($mancano -gt 0) { Errore "mancano $mancano file: non avvio."; Esci 1 }
 
 # ------------------------------------------------------------------ 2. gia' in esecuzione?
+function Loader-Cli([string[]]$parametri) {
+    # serve/loader_cli.py: i profili di carico e i server attivi (un oggetto JSON su stdout)
+    $uscita = & $VenvPython -m serve.loader_cli @parametri 2>$null
+    $codice = $LASTEXITCODE
+    $json = $null
+    try { $json = ($uscita | Select-Object -Last 1) | ConvertFrom-Json } catch { }
+    return @{ codice = $codice; json = $json }
+}
+if ($Config) {                       # un nome sbagliato si dice subito, anche se un server e' gia' attivo
+    Push-Location $Root
+    try { $elenco = Loader-Cli @('profiles', '--base', $ConfigPath) } finally { Pop-Location }
+    $nomi = @()
+    if ($elenco.json) { $nomi = @($elenco.json.items | ForEach-Object { [string]$_.name }) }
+    if ($nomi.Count -gt 0 -and -not ($nomi | Where-Object { $_ -ieq $Config.Trim() })) {
+        Errore ("nessun profilo di carico si chiama '{0}'. Profili disponibili: {1}" -f $Config, ($nomi -join ', '))
+        Esci 1
+    }
+}
 Scrivi ''
-Scrivi "2. Strata e' gia' in esecuzione sulla porta ${Porta}?"
+Scrivi "2. Strata e' gia' in esecuzione (su qualunque porta)?"
+Push-Location $Root
+try { $attivi = Loader-Cli @('running', '--ports', [string]$(if ($Port) { $Port } else { 7232 })) } finally { Pop-Location }
+$servers = @()
+if ($attivi.json -and $attivi.json.PSObject.Properties['servers']) { $servers = @($attivi.json.servers) }
+$servers = @($servers | Where-Object { $_.answers })
+if ($servers.Count -gt 0) {
+    foreach ($s in $servers) {
+        $prof = if ($s.profile) { $s.profile } else { '(non indicato)' }
+        $stato = if ($s.loaded) { 'modello caricato' } else { 'modello non ancora caricato' }
+        Ok ("Strata e' gia' attivo: {0}  -  profilo {1}  -  modello {2} ({3}){4}" -f $s.url, $prof, $s.model, $stato,
+            $(if ($s.pid) { "  -  PID $($s.pid)" } else { '' }))
+    }
+    Scrivi '  Non ne avvio un altro: mi collego a quello attivo (per fermarlo: Ferma-Strata.ps1 --port N).' 'Cyan'
+    if (-not $Prova -and -not $Sfondo) { Apri-Browser $servers[0].url }
+    Esci 0
+}
+Ok 'no'
+
+# ------------------------------------------------------------------ 3. profilo di carico e memoria
+Scrivi ''
+Scrivi '3. Profilo di carico e memoria (gli stessi controlli del Loader: il 15% della RAM e del limite di commit resta libero, il file di paging non cresce)'
+$parametri = @('resolve', '--base', $ConfigPath)
+if ($Config) { $parametri += @('--profile', $Config) }
+if ($Port) { $parametri += @('--port', [string]$Port) }
+if ($Prova) { $parametri += '--check-only' }
+Push-Location $Root
+try { $ris = Loader-Cli $parametri } finally { Pop-Location }
+$j = $ris.json
+if (-not $j) { Errore "il controllo del profilo non ha risposto (codice $($ris.codice))"; Esci 1 }
+if ($ris.codice -eq 1 -or $ris.codice -eq 3) { Errore ([string]$j.error_it); Esci 1 }
+Scrivi ("  profilo: {0}  -  porta {1}  -  {2}" -f $j.profile, $j.port, $j.summary_it)
+foreach ($w in @($j.warnings_it)) { if ($w) { Avviso $w } }
+$memOk = $true
+$vramOk = $true
+if ($ris.codice -eq 2) {
+    foreach ($pr in @($j.problems_it)) { if ($pr) { Errore $pr } }
+    $memOk = $false
+} else { Ok 'il profilo entra nella memoria di questo PC' }
+$ProfiloNome = [string]$j.profile
+$Porta = [int]$j.port
+$PidFile = [string]$j.pid_file
 $url = "http://127.0.0.1:$Porta/"
+if ($j.PSObject.Properties['config'] -and $j.config) {
+    $ConfigPath = [string]$j.config
+    try { $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+    $EngineLog = $null
+    if ($cfg.PSObject.Properties['log'] -and $cfg.log) { $EngineLog = Percorso-Assoluto ([string]$cfg.log) $Cwd }
+}
 $ascolta = Processo-In-Ascolto $Porta
 if ($ascolta) {
     $cmd = ''
     try { $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$ascolta").CommandLine } catch { }
-    if ($cmd -match 'serve\.server|serve\\server\.py|serve/server\.py') {
-        Ok "Strata e' gia' attivo (PID $ascolta): non ne avvio un altro."
-        if ($Prova) { Scrivi "  (prova) aprirei il browser su $url" } else { Apri-Browser $url }
-        Esci 0
-    }
     Errore "la porta $Porta e' occupata da un altro programma (PID $ascolta): $cmd"
     Esci 1
 }
@@ -312,87 +409,13 @@ if ($orfani.Count -gt 0) {
     Errore "c'e' gia' un motore Strata attivo senza server (PID $(($orfani | ForEach-Object ProcessId) -join ', ')): usa Ferma-Strata.ps1."
     Esci 1
 }
-Ok 'no: la porta e'' libera'
-
-# ------------------------------------------------------------------ 3. VRAM
-Scrivi ''
-Scrivi '3. VRAM della scheda video'
-$vramOk = $true
-$liberaVram = $null                  # GiB liberi sulla scheda, se nvidia-smi risponde
-$riservaVram = 0.0
-$r = Arg-Valore $argsMotore '--vram-reserve-mib'
-if ($r) { $riservaVram = [double]$r / 1024 }
-$smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-if (-not $smi) {
-    Avviso 'nvidia-smi non trovato: non posso controllare la VRAM'
-} else {
-    $riga = (& nvidia-smi --query-gpu=index,name,memory.total,memory.used,memory.free --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
-    if ($riga) {
-        $c = $riga -split ',\s*'
-        $liberaVram = [double]$c[4] / 1024
-        Scrivi ("  GPU {0} {1}: {2:N1} GiB liberi su {3:N1} (servono almeno {4} GiB)" -f $c[0], $c[1], $liberaVram, ([double]$c[2] / 1024), $VramMinGiB)
-        # chi usa la scheda: la tabella dei processi di nvidia-smi (C = calcolo, G = grafica)
-        $usi = @(& nvidia-smi 2>$null | ForEach-Object {
-            if ($_ -match '^\|\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(C\+G|C|G)\s+(.+?)\s+(\d+MiB|N/A)\s+\|') {
-                [pscustomobject]@{ Pid = $Matches[1]; Tipo = $Matches[2]; Nome = (Split-Path $Matches[3].Trim() -Leaf); Mem = $Matches[4] }
-            } })
-        $calcolo = @($usi | Where-Object { $_.Tipo -eq 'C' })
-        if ($liberaVram -lt $VramMinGiB) {
-            Errore ("VRAM libera insufficiente: mancano {0:N1} GiB." -f ($VramMinGiB - $liberaVram))
-            $vramOk = $false
-        } else { Ok 'VRAM sufficiente (la cache degli esperti prende quella libera, meno la riserva)' }
-        if ($calcolo.Count -gt 0) {
-            Avviso 'programmi di calcolo che usano la scheda (tolgono VRAM agli esperti):'
-            $calcolo | ForEach-Object { Scrivi ("        PID {0,-7} {1,-40} {2}" -f $_.Pid, $_.Nome, $_.Mem) 'Yellow' }
-        }
-        if (-not $vramOk -and $usi.Count -gt 0) {
-            Scrivi '        tutti i processi sulla scheda:' 'Yellow'
-            $usi | ForEach-Object { Scrivi ("        PID {0,-7} {1,-4} {2,-40} {3}" -f $_.Pid, $_.Tipo, $_.Nome, $_.Mem) 'Yellow' }
-        }
-    } else { Avviso 'nvidia-smi non ha risposto: non posso controllare la VRAM' }
-}
-
-# ------------------------------------------------------------------ 4. memoria
-Scrivi ''
-Scrivi '4. Memoria (il file di paging non viene MAI contato: conta solo il limite di ADESSO, senza crescita)'
-$arenaByte = [double]($ArenaGiBDefault * 1GB)
-$fonteArena = 'docs/ORCA.md'
-try {
-    $prima = Get-Content -LiteralPath (Join-Path $pack 'native_experts.txt') -TotalCount 1
-    if ($prima -match 'total (\d+)') { $arenaByte = [double]$Matches[1]; $fonteArena = 'dal pack' }
-} catch { }
-# la VRAM che Strata occupera': la cache degli esperti (auto) prende quella libera meno --vram-reserve-mib.
-# Con il driver WDDM anche la VRAM allocata e' addebitata alla memoria impegnata (commit) di Windows.
-$vramStrataByte = [double]($VramMinGiB * 1GB)
-if ($null -ne $liberaVram) { $vramStrataByte = [math]::Max(0.0, $liberaVram - $riservaVram) * 1GB }
-$m = [StrataWin.Mem]::Status()
-$totale     = [double]$m.ullTotalPhys
-$libera     = [double]$m.ullAvailPhys
-$limiteImp  = [double]$m.ullTotalPageFile          # limite di commit attuale (RAM + paging di adesso)
-$margineImp = [double]$m.ullAvailPageFile          # limite di commit - memoria impegnata
-$impegnata  = $limiteImp - $margineImp
-$riserva    = $totale * $QuotaLiberaRam
-$serveFisica = $arenaByte + $BufferGiB * 1GB + $riserva
-$serveImp    = $arenaByte + $BufferGiB * 1GB + $vramStrataByte
-Scrivi ("  arena esperti {0} GiB ({1}), buffer {2} GiB, 15% della RAM {3} GiB, VRAM che Strata allochera' {4} GiB" -f (GiB $arenaByte), $fonteArena, $BufferGiB, (GiB $riserva), (GiB $vramStrataByte))
-Scrivi ("  RAM fisica: {0} GiB totali, {1} GiB disponibili; servono arena + buffer + 15% = {2} GiB" -f (GiB $totale), (GiB $libera), (GiB $serveFisica))
-Scrivi ("  memoria impegnata: {0} di {1} GiB ({2:P0}); margine {3} GiB; servono arena + buffer + VRAM = {4} GiB" -f (GiB $impegnata), (GiB $limiteImp), ($impegnata / $limiteImp), (GiB $margineImp), (GiB $serveImp))
-$memOk = $true
-if ($libera -lt $serveFisica) {
-    Errore ("RAM fisica insufficiente: mancano {0} GiB. Chiudi qualche programma (o aspetta che ForexGPT finisca) e riprova." -f (GiB ($serveFisica - $libera)))
-    $memOk = $false
-} else { Ok 'RAM fisica sufficiente' }
-if ($margineImp -lt $serveImp) {
-    Errore ("memoria impegnabile insufficiente: mancano {0} GiB (il file di paging non va ingrandito ne' usato)." -f (GiB ($serveImp - $margineImp)))
-    $memOk = $false
-} else { Ok 'memoria impegnabile sufficiente senza far crescere il file di paging' }
 
 # ------------------------------------------------------------------ 5. avvio
 # --lazy: il server web risponde subito (la chat si apre in pochi secondi) e il modello si carica con POST /load
 $pyArgs = @('-m', 'serve.server', '--engine', 'strata', '--config', ('"' + $ConfigPath + '"'), '--lazy')
 $comando = "`"$VenvPython`" " + ($pyArgs -join ' ')
 Scrivi ''
-Scrivi '5. Avvio'
+Scrivi '4. Avvio'
 Scrivi "  cartella:  $Root"
 Scrivi "  comando:   $comando"
 Scrivi "  priorita': Normale (BelowNormal rallenta molto il caricamento)"
@@ -414,8 +437,9 @@ if ($Prova) {
 
 # il server e i suoi figli (motore, encoder) a priorita' Normale anche se questa finestra non lo e'
 try { (Get-Process -Id $PID).PriorityClass = 'Normal' } catch { }
-$OutLog = Join-Path $LogDir 'strata-server.out.log'
-$ErrLog = Join-Path $LogDir 'strata-server.err.log'
+$suffisso = if ($Porta -eq 7232) { '' } else { "-$Porta" }
+$OutLog = Join-Path $LogDir "strata-server$suffisso.out.log"
+$ErrLog = Join-Path $LogDir "strata-server$suffisso.err.log"
 $EngineLogInizio = 0L
 if ($EngineLog -and (Test-Path -LiteralPath $EngineLog)) { $EngineLogInizio = (Get-Item -LiteralPath $EngineLog).Length }
 
@@ -431,7 +455,8 @@ if ($Sfondo) {
 $null = $p.Handle                    # tenere l'handle: senza, .NET non sa dare il codice di uscita
 try { $p.PriorityClass = 'Normal' } catch { }
 $avvio = [string]$p.StartTime.ToUniversalTime().Ticks       # con il PID riconosce il processo (i PID si riusano)
-(@{ pid = $p.Id; avvio = $avvio; porta = $Porta; modo = $(if ($Sfondo) { 'sfondo' } else { 'finestra' }) } |
+(@{ pid = $p.Id; avvio = $avvio; porta = $Porta; modo = $(if ($Sfondo) { 'sfondo' } else { 'finestra' });
+   profilo = $ProfiloNome; modello = [string]$cfg.model_name } |
     ConvertTo-Json -Compress) | Set-Content -LiteralPath $PidFile -Encoding ASCII
 Ok "server avviato (PID $($p.Id))"
 
