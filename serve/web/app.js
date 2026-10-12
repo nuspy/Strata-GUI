@@ -72,16 +72,25 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
 });
 
 let tab = "chat";
+const TABS = ["chat", "monitor", "loader", "about"];
 function showTab(name) {
-  tab = ["chat", "monitor", "about"].includes(name) ? name : "chat";
+  tab = TABS.includes(name) ? name : "chat";
   for (const b of document.querySelectorAll(".st-tab")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-  for (const v of ["chat", "monitor", "about"]) $(`view-${v}`).hidden = v !== tab;
+  for (const v of TABS) $(`view-${v}`).hidden = v !== tab;
   if (location.hash.slice(1) !== tab) history.replaceState(null, "", tab === "chat" ? location.pathname : `#${tab}`);
-  if (tab === "chat") $("input").focus();
+  if (tab === "chat" && matchMedia("(pointer: fine)").matches) $("input").focus();   // no keyboard pop-up on phones
   if (tab === "monitor") loadMcp();
-  if (tab === "about") loadConfig();
+  if (tab === "about") { loadConfig(); loadLoader(); }
+  if (tab === "loader") loadLoader();
   if (lastMetrics) render(lastMetrics);
 }
+// arrow keys move between the tabs (the tablist pattern)
+$("view-chat").closest("body").querySelector(".st-tabs").addEventListener("keydown", (e) => {
+  if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const i = TABS.indexOf(tab) + (e.key === "ArrowRight" ? 1 : -1);
+  showTab(TABS[(i + TABS.length) % TABS.length]);
+  document.querySelector(`.st-tab[data-tab="${tab}"]`).focus();
+});
 for (const b of document.querySelectorAll(".st-tab")) b.onclick = () => showTab(b.dataset.tab);
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
@@ -557,7 +566,11 @@ function markdown(text) {
 }
 
 // ------------------------------------------------------------------ Chat
-const DEFAULTS = {thinking: "high", temperature: 0.6, top_p: 0.95, top_k: 20, max: "", seed: "", show: true, esp: true, mcp: true};
+const DEFAULTS = {thinking: "high", temperature: 0.6, top_p: 0.95, top_k: 20, max: "", seed: "", show: true, esp: true, mcp: true,
+                  min_p: 0, repeat: 1, presence: 0, frequency: 0, budget: "", stop: "", system: "",
+                  format: "text", schema_name: "answer", schema: "", policy: "stop", threshold: 0.8, keep: 4, reserve: 4096};
+// the start of the summary message a compaction puts in the request (serve/context_fit.py SUMMARY_PREFIX)
+const SUMMARY_PREFIX = "Summary of the earlier part of this conversation (compacted to fit the context):\n\n";
 let settings = {...DEFAULTS, ...store.get("sampling", {})};
 let messages = store.get("chat", []);
 let attachments = [];                 // {name, url}
@@ -569,7 +582,25 @@ function saveChat() {
 }
 function timeStr(t) { return new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); }
 
+// a compaction: the summary that replaced the middle of the chat, with its original messages one click away
+function summaryEl(m, i) {
+  const el = document.createElement("div");
+  el.className = "st-msg st-msg--summary";
+  el.dataset.i = i;
+  el.innerHTML = `<details class="st-collapse summary-block"${m.open ? " open" : ""}><summary>${icon("layers", "st-icon st-icon--sm")}` +
+    `<span>${esc(t("cmp.title", {n: (m.original || []).length}))}</span>${icon("chevron", "st-icon st-icon--sm st-chev")}</summary>` +
+    `<div class="st-collapse__body"><div class="summary-text">${markdown(m.text || "")}</div>` +
+    `<div class="summary-actions"><button type="button" class="st-btn st-btn--secondary" data-sum-orig>${esc(t(m.showOrig ? "cmp.hide" : "cmp.show"))}</button>` +
+    `<button type="button" class="st-btn st-btn--secondary" data-sum-undo>${esc(t("cmp.undo"))}</button></div>` +
+    (m.showOrig ? `<div class="summary-orig">${(m.original || []).map((o) =>
+      `<div class="summary-orig__msg"><strong>${esc(o.role === "user" ? "You" : o.role === "summary" ? "Summary" : health.model)}</strong>` +
+      `<div>${o.role === "user" ? esc(o.text || "") : markdown(o.text || o.error || "")}</div></div>`).join("")}</div>` : "") +
+    `</div></details>`;
+  return el;
+}
+
 function msgEl(m, i) {
+  if (m.role === "summary") return summaryEl(m, i);
   const el = document.createElement("div");
   el.className = `st-msg st-msg--${m.role}`;
   el.dataset.i = i;
@@ -702,6 +733,23 @@ $("chat").addEventListener("click", (e) => {
   if (cc) { copyText(cc.closest(".st-code").querySelector("pre").textContent, cc); return; }
   const mc = e.target.closest("[data-msg-copy]");
   if (mc) { const i = +mc.closest(".st-msg").dataset.i; copyText(messages[i].text, mc); return; }
+  const so = e.target.closest("[data-sum-orig]");
+  if (so) {
+    const i = +so.closest(".st-msg").dataset.i;
+    messages[i].showOrig = !messages[i].showOrig;
+    messages[i].open = true;
+    so.closest(".st-msg").replaceWith(msgEl(messages[i], i));
+    return;
+  }
+  const su = e.target.closest("[data-sum-undo]");
+  if (su) {
+    if (busy) { toast("warn", "Still writing", "Stop the answer first."); return; }
+    const i = +su.closest(".st-msg").dataset.i;
+    messages.splice(i, 1, ...(messages[i].original || []));
+    saveChat(); renderChat(); updateMeter();
+    toast("info", t("cmp.undone"), "", 3000);
+    return;
+  }
   // a tool block: its open state lives in the message (the answer is rebuilt while it streams), so the click sets it
   const sum = e.target.closest(".tool-call > summary");
   if (sum) {
@@ -721,19 +769,103 @@ $("chat").addEventListener("toggle", (e) => {
   if (d.open && body.dataset.pending) { body.textContent = messages[+d.closest(".st-msg").dataset.i].reasoning; delete body.dataset.pending; }
 }, true);
 
-function apiMessages() {
-  const out = [];
-  for (const m of messages) {
+function apiMessages() { return apiMessagesWithIds().msgs; }
+// the request's messages, and for each the index of the chat message it came from (-1: the system prompt), so a
+// compaction the server makes (a range of request messages) maps back onto the chat
+function apiMessagesWithIds() {
+  const msgs = [], ids = [];
+  if (settings.system && settings.system.trim()) { msgs.push({role: "system", content: settings.system}); ids.push(-1); }
+  messages.forEach((m, i) => {
+    let out;
     if (m.role === "user") {
-      const imgs = (m.images || []).filter((i) => i.url);
+      const imgs = (m.images || []).filter((x) => x.url);
       const text = userText(m);
-      out.push({role: "user", content: imgs.length ? [{type: "text", text},
-        ...imgs.map((i) => ({type: "image_url", image_url: {url: i.url}}))] : text});
+      out = [{role: "user", content: imgs.length ? [{type: "text", text},
+        ...imgs.map((x) => ({type: "image_url", image_url: {url: x.url}}))] : text}];
+    } else if (m.role === "summary") {
+      out = [{role: "assistant", content: SUMMARY_PREFIX + (m.text || "")}];
     } else if (!(busy && busy.msg === m)) {            // the answer being asked for now is not history yet
-      out.push(...assistantMessages(m));
+      out = assistantMessages(m);
+    } else {
+      out = [];
     }
+    for (const x of out) { msgs.push(x); ids.push(i); }
+  });
+  return {msgs, ids};
+}
+const hasImages = (msgs) => msgs.some((m) => Array.isArray(m.content));
+
+// ------------------------------------------------------------------ the context: meter and policies (POST /chat/fit)
+let meterTimer = null, meterSeq = 0;
+function fitBody(msgs, policy) {
+  return {messages: msgs, policy, reserve: settings.max ? Math.min(+settings.max, 262144) : +settings.reserve || 4096,
+          threshold: +settings.threshold || 0.8, keep_recent: +settings.keep || 4};
+}
+function showMeter(used, limit, estimated) {
+  const el = $("ctx-meter");
+  if (!limit) { el.hidden = true; return; }
+  el.hidden = false;
+  const frac = Math.min(1, used / limit);
+  $("ctx-meter-fill").style.width = `${(frac * 100).toFixed(1)}%`;
+  el.dataset.tone = frac >= 0.95 ? "danger" : frac >= (+settings.threshold || 0.8) ? "warn" : "ok";
+  $("ctx-meter-text").textContent = `${kfmt(used)} / ${ctxfmt(limit)}${estimated ? " ~" : ""}`;
+  const title = t("ctx.title", {u: fmt(used), l: fmt(limit)}) + (estimated ? ` (${t("ctx.est")})` : "");
+  el.title = title;
+  el.setAttribute("aria-label", title);
+}
+// the tokens the chat (and what is being typed) takes, counted by the server's tokenizer; a cautious estimate
+// (3 characters a token) when the server cannot count
+async function updateMeter() {
+  const seq = ++meterSeq;
+  const {msgs} = apiMessagesWithIds();
+  const draft = $("input").value.trim();
+  if (draft) msgs.push({role: "user", content: draft});
+  const limit = health.max_context || 0;
+  if (!msgs.length) { showMeter(0, limit, false); return; }
+  const flat = msgs.map((m) => ({...m, content: Array.isArray(m.content) ? m.content.map((p) => p.text || "[image]").join("\n") : m.content}));
+  try {
+    const r = await fetch("chat/fit", {method: "POST", headers: headers(true), body: JSON.stringify(fitBody(flat, "stop"))});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (seq === meterSeq) showMeter(j.tokens, j.context, false);
+  } catch (e) {
+    const chars = flat.reduce((s, m) => s + String(m.content || "").length + 12, 0);
+    if (seq === meterSeq) showMeter(Math.ceil(chars / 3), limit, true);
   }
-  return out;
+}
+function meterSoon() { clearTimeout(meterTimer); meterTimer = setTimeout(updateMeter, 700); }
+
+// the context policy before a request: the messages to send, or null when the chat may not be sent as it is
+async function fitContext() {
+  const {msgs, ids} = apiMessagesWithIds();
+  if (!health.max_context) return {msgs};
+  const policy = hasImages(msgs) ? "stop" : settings.policy || "stop";   // pictures are counted, never cut
+  if (policy === "compact") $("composer-hint").textContent = t("cmp.working");
+  let r, j;
+  try {
+    r = await fetch("chat/fit", {method: "POST", headers: headers(true), body: JSON.stringify(fitBody(msgs, policy))});
+    j = await r.json();
+  } catch (e) { return {msgs}; }                       // an older server: it checks the context itself
+  if (r.status === 404 || r.status === 405) return {msgs};
+  if (!r.ok) { toast("error", t("fit.failed"), (j.error && (LANG === "it" && j.error.message_it || j.error.message)) || `HTTP ${r.status}`, 9000); return null; }
+  if (!j.fits) {
+    toast("error", t("fit.stop"), j.error ? (LANG === "it" ? j.error.message_it : j.error.message) : "", 12000);
+    showMeter(j.tokens, j.context, false);
+    return null;
+  }
+  if (j.compacted) {
+    const c = j.compacted, a = ids[c.start], b = ids[c.end - 1];
+    if (a >= 0 && b >= a) {
+      const original = messages.slice(a, b + 1);
+      messages.splice(a, b - a + 1, {role: "summary", text: c.summary, original, time: Date.now()});
+      saveChat();
+      renderChat();
+      toast("success", t("cmp.done"), t("cmp.title", {n: original.length}), 5000);
+    }
+    return {msgs: apiMessagesWithIds().msgs, tokens: j.tokens, context: j.context};
+  }
+  showMeter(j.tokens, j.context, false);
+  return {msgs: j.messages, dropped: j.dropped || 0};
 }
 // An answer that used MCP tools goes back as the model wrote it: per round the text before the calls, the calls and
 // their results (as the model read them), then the rest - so the next question can build on what the tools found.
@@ -771,27 +903,52 @@ function setBusy(on) {
 async function send() {
   const text = $("input").value.trim();
   if ((!text && !attachments.length) || busy) return;
+  const sentAttachments = attachments;
   messages.push({role: "user", text, images: attachments.filter((a) => a.kind !== "file"),
                  files: attachments.filter((a) => a.kind === "file"), time: Date.now()});
   attachments = [];
   renderAttachments();
   $("input").value = "";
   autosize();
+  renderChat();
+  const controller = new AbortController();
+  busy = {controller, msg: null};                     // nothing else may be sent while the context is fitted
+  setBusy(true);
+  const fitted = await fitContext();
+  if (!fitted) {                                      // "stop at the limit" (or a failed compaction): the question
+    messages.pop();                                   // goes back into the box, nothing was sent
+    attachments = sentAttachments;
+    renderAttachments();
+    $("input").value = text;
+    autosize();
+    busy = null;
+    setBusy(false);
+    renderChat();
+    return;
+  }
   const m = {role: "assistant", text: "", reasoning: "", time: Date.now()};
+  if (fitted.dropped) m.dropped = fitted.dropped;
   messages.push(m);
   renderChat();
   const el = $("chat").lastElementChild;
-  const controller = new AbortController();
-  busy = {controller, msg: m};
-  setBusy(true);
+  busy.msg = m;
 
-  const body = {model: health.model, messages: apiMessages(), stream: true,
+  const body = {model: health.model, messages: fitted.msgs, stream: true,
                 reasoning_effort: settings.thinking};
   if (settings.temperature > 0) {
     Object.assign(body, {temperature: +settings.temperature, top_p: +settings.top_p, top_k: +settings.top_k});
+    if (+settings.min_p > 0) body.min_p = +settings.min_p;
   } else {
     body.temperature = 0;
   }
+  if (+settings.repeat && +settings.repeat !== 1) body.repetition_penalty = +settings.repeat;
+  if (+settings.presence) body.presence_penalty = +settings.presence;
+  if (+settings.frequency) body.frequency_penalty = +settings.frequency;
+  if (settings.budget !== "" && settings.budget != null && settings.thinking !== "none") body.reasoning_budget_tokens = +settings.budget;
+  const stops = String(settings.stop || "").split("\n").map((s) => s.replace(/\\n/g, "\n")).filter((s) => s.length).slice(0, 4);
+  if (stops.length) body.stop = stops;
+  const fmtSpec = responseFormat(settings);
+  if (fmtSpec) body.response_format = fmtSpec;
   if (settings.seed) body.seed = +settings.seed;
   if (settings.max) body.max_tokens = +settings.max;
   if (projectionLoaded()) body.experimental_speed_projection = !!settings.esp;
@@ -825,6 +982,7 @@ async function send() {
         try { j = JSON.parse(data); } catch (e) { continue; }
         if (j.error) throw new Error(j.error.message || "the engine reported an error");
         if (j.usage) usage = j.usage;
+        if (j.strata_structured) m.structured = j.strata_structured;
         if (j.strata_mcp) onTool(m, j.strata_mcp);
         const d = (j.choices && j.choices[0] && j.choices[0].delta) || {};
         const lastTool = m.tools && m.tools.length ? m.tools[m.tools.length - 1] : null;   // a new round after a tool
@@ -860,12 +1018,25 @@ async function send() {
   const ran = (m.tools || []).filter((t) => t.state === "done" || t.state === "error").length;
   if (ran) m.meta = `${m.meta ? `${m.meta} · ` : ""}${ran} tool call${ran > 1 ? "s" : ""}`;
   if (m.limit) m.meta = `${m.meta || ""} · stopped at the limit of ${m.limit} tool rounds (mcp.max_rounds)`;
+  if (m.structured) m.meta = `${m.meta ? `${m.meta} · ` : ""}${t("cs.format.note").split(":")[0]}` +
+    (m.structured.attempts > 1 ? ` (${m.structured.attempts}×)` : "");
+  if (m.dropped) m.meta = `${m.meta ? `${m.meta} · ` : ""}${t("roll.note", {n: m.dropped})}`;
   busy = null;
   setBusy(false);
   if (frame) cancelAnimationFrame(frame);
   updateAssistant(el, m, false);
   saveChat();
   scrollDown();
+  updateMeter();
+}
+// the response_format of the Chat settings, or null (text)
+function responseFormat(s) {
+  if (s.format === "json_object") return {type: "json_object"};
+  if (s.format === "json_schema") {
+    try { return {type: "json_schema", json_schema: {name: s.schema_name || "answer", strict: true, schema: JSON.parse(s.schema)}}; }
+    catch (e) { return null; }
+  }
+  return null;
 }
 
 $("composer").onsubmit = (e) => { e.preventDefault(); send(); };
@@ -874,7 +1045,8 @@ $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, innerHeight * 0.4)}px`; }
-$("input").addEventListener("input", autosize);
+$("input").addEventListener("input", () => { autosize(); meterSoon(); });
+$("ctx-meter").onclick = () => { openDrawer(true); setTimeout(() => $("s-policy").scrollIntoView({block: "center"}), 250); };
 
 $("new-btn").onclick = () => {
   if (busy) { toast("warn", "Still writing", "Stop the answer first."); return; }
@@ -883,7 +1055,8 @@ $("new-btn").onclick = () => {
   messages = [];
   saveChat();
   renderChat();
-  toast("info", "New chat", "The last one was cleared.", 6000, {label: "Undo", run: () => { messages = backup; saveChat(); renderChat(); }});
+  updateMeter();
+  toast("info", "New chat", "The last one was cleared.", 6000, {label: "Undo", run: () => { messages = backup; saveChat(); renderChat(); updateMeter(); }});
 };
 $("export-btn").onclick = () => {
   if (!messages.length) { toast("info", "Nothing to save yet"); return; }
@@ -891,6 +1064,7 @@ $("export-btn").onclick = () => {
     `<details><summary>Tool ${t.server ? `${t.server} / ` : ""}${t.tool || t.name}${t.ok ? "" : " (error)"}</summary>\n\n` +
     `\`\`\`json\n${JSON.stringify(t.arguments || {}, null, 2)}\n\`\`\`\n\n\`\`\`\n${t.result}\n\`\`\`\n\n</details>\n\n`).join("");
   const md = messages.map((m) => m.role === "user" ? `## You\n\n${m.text}\n` :
+    m.role === "summary" ? `## ${t("cmp.title", {n: (m.original || []).length})}\n\n${m.text}\n` :
     `## ${health.model}\n\n${m.reasoning ? `<details><summary>Thinking</summary>\n\n${m.reasoning}\n\n</details>\n\n` : ""}${tools(m)}${m.text || m.error || ""}\n`).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([md], {type: "text/markdown"}));
@@ -980,23 +1154,44 @@ $("input").addEventListener("paste", (e) => {
   if (files.length) { e.preventDefault(); addFiles(files); }
 });
 
-// ------------------------------------------------------------------ the sampling drawer
+// ------------------------------------------------------------------ the Chat settings drawer
 function openDrawer(open) {
   $("drawer").dataset.open = String(open);
   $("drawer").setAttribute("aria-hidden", String(!open));
   $("scrim").hidden = !open;
-  if (open) { loadDrawer(); loadShared(); loadMcp(); }
+  if (open) { loadDrawer(); loadShared(); loadMcp(); loadPresets(); setTimeout(() => $("drawer-close").focus(), 50); }
+  else if (tab === "chat") $("sampling-btn").focus();
 }
+const segPick = (id, v) => { for (const b of $(id).children) b.setAttribute("aria-checked", String(b.dataset.v === v)); };
+const segGet = (id, d) => { const b = [...$(id).children].find((x) => x.getAttribute("aria-checked") === "true"); return b ? b.dataset.v : d; };
 function loadDrawer(s = settings) {
-  for (const b of $("s-thinking").children) b.setAttribute("aria-checked", String(b.dataset.v === s.thinking));
+  s = {...DEFAULTS, ...s};
+  segPick("s-thinking", s.thinking);
   $("s-temp").value = s.temperature; $("s-topp").value = s.top_p; $("s-topk").value = s.top_k;
-  $("s-max").value = s.max; $("s-seed").value = s.seed;
+  $("s-minp").value = s.min_p; $("s-repeat").value = s.repeat; $("s-presence").value = s.presence; $("s-frequency").value = s.frequency;
+  $("s-max").value = s.max; $("s-seed").value = s.seed; $("s-budget").value = s.budget;
+  $("s-stop").value = s.stop; $("s-system").value = s.system;
+  $("s-format").value = s.format; $("s-schema-name").value = s.schema_name; $("s-schema").value = s.schema;
+  segPick("s-policy", s.policy);
+  $("s-threshold").value = s.threshold; $("s-keep").value = s.keep; $("s-reserve").value = s.reserve;
   $("s-show").setAttribute("aria-checked", String(!!s.show));
   $("s-esp").setAttribute("aria-checked", String(s.esp !== false));
   $("esp-row").hidden = !projectionLoaded();
   $("s-mcp").setAttribute("aria-checked", String(s.mcp !== false));
   $("s-share").setAttribute("aria-checked", String(sharedOn));
   outputs();
+}
+function readDrawer() {
+  const on = (id) => $(id).getAttribute("aria-checked") === "true";
+  return {thinking: segGet("s-thinking", "high"), temperature: +$("s-temp").value, top_p: +$("s-topp").value,
+          top_k: +$("s-topk").value, min_p: +$("s-minp").value, repeat: +$("s-repeat").value,
+          presence: +$("s-presence").value, frequency: +$("s-frequency").value,
+          max: $("s-max").value.trim(), seed: $("s-seed").value.trim(), budget: $("s-budget").value.trim(),
+          stop: $("s-stop").value, system: $("s-system").value,
+          format: $("s-format").value, schema_name: $("s-schema-name").value.trim() || "answer", schema: $("s-schema").value,
+          policy: segGet("s-policy", "stop"), threshold: +$("s-threshold").value,
+          keep: Math.max(1, Math.min(64, +$("s-keep").value || 4)), reserve: Math.max(256, +$("s-reserve").value || 4096),
+          show: on("s-show"), esp: on("s-esp"), mcp: on("s-mcp")};
 }
 // "Use for other apps too": the server keeps these settings as every client's defaults (GET/POST /settings)
 let sharedOn = false;
@@ -1012,6 +1207,7 @@ function sharedDefaults(s) {
   if (+s.temperature > 0) Object.assign(d, {top_p: +s.top_p, top_k: +s.top_k});
   if (s.seed) d.seed = +s.seed;
   if (s.max) d.max_tokens = +s.max;
+  if (s.budget !== "" && s.budget != null) d.reasoning_budget_tokens = +s.budget;
   if (projectionLoaded()) d.experimental_speed_projection = s.esp !== false;
   return d;
 }
@@ -1030,32 +1226,63 @@ function projectionLoaded() {
   const c = lastMetrics && lastMetrics.engine ? lastMetrics.engine.cvec : 0;
   return !!c && c !== "0";
 }
+// a JSON Schema typed in the drawer: JSON, an object, and one whose root accepts only objects (the server's rule)
+function schemaProblem(text) {
+  let s;
+  try { s = JSON.parse(text); } catch (e) { return e.message; }
+  if (!s || typeof s !== "object" || Array.isArray(s)) return "the schema must be a JSON object";
+  const objects = (n) => n && typeof n === "object" && (n.type === "object" ||
+    ["anyOf", "oneOf"].some((k) => Array.isArray(n[k]) && n[k].length && n[k].every(objects)));
+  if (!objects(s)) return 'its root must accept only objects ("type": "object")';
+  return "";
+}
 function outputs() {
-  const t = +$("s-temp").value;
-  $("o-temp").textContent = t === 0 ? "0 · greedy" : t.toFixed(2);
+  const temp = +$("s-temp").value;
+  $("o-temp").textContent = temp === 0 ? "0 · greedy" : temp.toFixed(2);
   $("o-topp").textContent = (+$("s-topp").value).toFixed(2);
   $("o-topk").textContent = $("s-topk").value;
-  const sel = [...$("s-thinking").children].find((b) => b.getAttribute("aria-checked") === "true");
-  $("o-thinking").textContent = sel ? {none: "answers right away", low: "short", medium: "medium", high: "thorough (default)"}[sel.dataset.v] : "";
-  for (const id of ["s-topp", "s-topk"]) $(id).disabled = t === 0;
+  $("o-minp").textContent = +$("s-minp").value ? (+$("s-minp").value).toFixed(2) : "off";
+  $("o-repeat").textContent = +$("s-repeat").value === 1 ? "1.00 · off" : (+$("s-repeat").value).toFixed(2);
+  $("o-presence").textContent = (+$("s-presence").value).toFixed(2);
+  $("o-frequency").textContent = (+$("s-frequency").value).toFixed(2);
+  const think = segGet("s-thinking", null);
+  $("o-thinking").textContent = think ? {none: "answers right away", low: "short", medium: "medium", high: "thorough (default)"}[think] : "";
+  for (const id of ["s-topp", "s-topk", "s-minp"]) $(id).disabled = temp === 0;
+  $("s-budget").disabled = think === "none";
+  const fmtv = $("s-format").value;
+  $("s-schema-box").hidden = fmtv !== "json_schema";
+  $("s-format-note").hidden = fmtv === "text";
+  if (fmtv === "json_schema") {
+    const p = $("s-schema").value.trim() ? schemaProblem($("s-schema").value) : "empty";
+    $("s-schema-msg").textContent = p ? t("cs.schema.bad", {e: p}) : t("cs.schema.ok");
+    $("s-schema-msg").dataset.tone = p ? "danger" : "ok";
+    $("s-schema").setAttribute("aria-invalid", String(!!p));
+  }
+  const pol = segGet("s-policy", "stop");
+  $("s-policy-hint").textContent = t(`cs.pol.h.${pol}`);
+  $("s-threshold-field").hidden = pol !== "compact";
+  $("s-keep-field").hidden = pol === "stop";
+  $("o-threshold").textContent = `${Math.round(+$("s-threshold").value * 100)}%`;
 }
-for (const b of $("s-thinking").children) b.onclick = () => { for (const x of $("s-thinking").children) x.setAttribute("aria-checked", String(x === b)); outputs(); };
-for (const id of ["s-temp", "s-topp", "s-topk"]) $(id).oninput = outputs;
-$("s-show").onclick = () => $("s-show").setAttribute("aria-checked", String($("s-show").getAttribute("aria-checked") !== "true"));
-$("s-esp").onclick = () => $("s-esp").setAttribute("aria-checked", String($("s-esp").getAttribute("aria-checked") !== "true"));
-$("s-mcp").onclick = () => $("s-mcp").setAttribute("aria-checked", String($("s-mcp").getAttribute("aria-checked") !== "true"));
-$("s-share").onclick = () => $("s-share").setAttribute("aria-checked", String($("s-share").getAttribute("aria-checked") !== "true"));
-$("s-reset").onclick = () => loadDrawer(DEFAULTS);
+for (const id of ["s-thinking", "s-policy"]) for (const b of $(id).children) b.onclick = () => { segPick(id, b.dataset.v); outputs(); };
+for (const id of ["s-temp", "s-topp", "s-topk", "s-minp", "s-repeat", "s-presence", "s-frequency", "s-threshold", "s-schema"]) $(id).oninput = outputs;
+$("s-format").onchange = () => {
+  if ($("s-format").value === "json_schema" && !$("s-schema").value.trim()) {
+    $("s-schema").value = JSON.stringify({type: "object", properties: {answer: {type: "string"}}, required: ["answer"],
+                                          additionalProperties: false}, null, 2);
+  }
+  outputs();
+};
+for (const id of ["s-show", "s-esp", "s-mcp", "s-share"]) $(id).onclick = () => $(id).setAttribute("aria-checked", String($(id).getAttribute("aria-checked") !== "true"));
+$("s-reset").onclick = () => { loadDrawer(DEFAULTS); $("s-preset").value = ""; };
 $("s-apply").onclick = async () => {
-  const sel = [...$("s-thinking").children].find((b) => b.getAttribute("aria-checked") === "true");
-  settings = {thinking: sel ? sel.dataset.v : "high", temperature: +$("s-temp").value, top_p: +$("s-topp").value,
-              top_k: +$("s-topk").value, max: $("s-max").value.trim(), seed: $("s-seed").value.trim(),
-              show: $("s-show").getAttribute("aria-checked") === "true",
-              esp: $("s-esp").getAttribute("aria-checked") === "true",
-              mcp: $("s-mcp").getAttribute("aria-checked") === "true"};
+  const s = readDrawer();
+  if (s.format === "json_schema" && schemaProblem(s.schema)) { toast("error", t("cs.schema.bad", {e: schemaProblem(s.schema)}), "", 6000); $("s-schema").focus(); return; }
+  settings = s;
   store.set("sampling", settings);
   const share = $("s-share").getAttribute("aria-checked") === "true";
   openDrawer(false);
+  meterSoon();
   if (share || sharedOn) {
     try {
       await saveShared(share, settings);
@@ -1073,11 +1300,117 @@ $("drawer-close").onclick = () => openDrawer(false);
 $("scrim").onclick = () => openDrawer(false);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("drawer").dataset.open === "true") openDrawer(false); });
 
+// ------------------------------------------------------------------ inference presets (GET/POST /presets; this browser
+// keeps a copy, used when the server cannot be reached)
+let presets = [];
+function presetSummary(d) {
+  const think = {none: "no reasoning", low: "reasoning low", medium: "reasoning medium", high: "reasoning high"}[d.thinking] || "";
+  const bits = [`temp ${(+d.temperature).toFixed(1)}`, think, d.max ? `max ${kfmt(+d.max)}` : null,
+                {stop: null, rolling: t("cs.pol.rolling").toLowerCase(), compact: t("cs.pol.compact").toLowerCase()}[d.policy],
+                d.format === "json_schema" ? "JSON schema" : d.format === "json_object" ? "JSON" : null,
+                d.system ? "system prompt" : null];
+  return bits.filter(Boolean).join(" · ");
+}
+function fillPresets(selected) {
+  $("s-preset").innerHTML = `<option value="">${esc(t("cs.p.none"))}</option>` +
+    presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} — ${esc(presetSummary(p.data || {}))}</option>`).join("");
+  $("s-preset").value = selected || "";
+  const cur = presets.find((p) => p.id === $("s-preset").value);
+  $("s-p-rename").disabled = $("s-p-delete").disabled = !cur;
+}
+async function loadPresets() {
+  try {
+    const r = await fetch("presets", {headers: headers()});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    presets = (await r.json()).items || [];
+    store.set("presets", presets);
+  } catch (e) { presets = store.get("presets", []); }
+  fillPresets($("s-preset").value);
+}
+async function presetAction(body) {
+  try {
+    const r = await fetch("presets", {method: "POST", headers: headers(true), body: JSON.stringify(body)});
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && (LANG === "it" && j.error.message_it || j.error.message)) || `HTTP ${r.status}`);
+    presets = j.items || [];
+    store.set("presets", presets);
+    return true;
+  } catch (e) {
+    if (e instanceof TypeError) {                      // no server: this browser's copy
+      if (body.action === "save") {
+        const same = presets.find((p) => p.name === body.name);
+        if (same) same.data = body.data; else presets.push({id: `local-${Date.now()}`, name: body.name, data: body.data});
+      } else if (body.action === "rename") { const p = presets.find((x) => x.id === body.id); if (p) p.name = body.name; }
+      else if (body.action === "delete") presets = presets.filter((x) => x.id !== body.id);
+      else if (body.action === "import") for (const x of body.items || []) presets.push({id: `local-${Date.now()}-${presets.length}`, ...x});
+      store.set("presets", presets);
+      toast("warn", t("cs.p.local"), "", 5000);
+      return true;
+    }
+    toast("error", t("ld.p.failed"), e.message, 7000);
+    return false;
+  }
+}
+$("s-preset").onchange = () => {
+  const p = presets.find((x) => x.id === $("s-preset").value);
+  if (p) loadDrawer({...DEFAULTS, ...p.data});
+  fillPresets($("s-preset").value);
+};
+$("s-p-save").onclick = async () => {
+  const cur = presets.find((x) => x.id === $("s-preset").value);
+  const name = prompt(t("cs.p.name"), cur ? cur.name : "");
+  if (!name || !name.trim()) return;
+  if (await presetAction({action: "save", name: name.trim(), data: readDrawer()})) {
+    const p = presets.find((x) => x.name === name.trim().replace(/\s+/g, " "));
+    fillPresets(p ? p.id : "");
+    toast("success", t("cs.p.saved"), name, 3000);
+  }
+};
+$("s-p-rename").onclick = async () => {
+  const cur = presets.find((x) => x.id === $("s-preset").value);
+  if (!cur) return;
+  const name = prompt(t("ld.p.newname"), cur.name);
+  if (name && name.trim() && await presetAction({action: "rename", id: cur.id, name: name.trim()})) fillPresets(cur.id);
+};
+$("s-p-delete").onclick = async () => {
+  const cur = presets.find((x) => x.id === $("s-preset").value);
+  if (!cur || !confirm(t("ld.p.confirmdel", {n: cur.name}))) return;
+  if (await presetAction({action: "delete", id: cur.id})) { fillPresets(""); toast("info", t("cs.p.deleted"), "", 3000); }
+};
+$("s-p-export").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({kind: "strata-inference-presets", version: 1,
+    items: presets.map(({name, data}) => ({name, data}))}, null, 1)], {type: "application/json"}));
+  a.download = "strata-inference-presets.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$("s-p-import").onclick = () => $("s-p-file").click();
+$("s-p-file").onchange = async () => {
+  const f = $("s-p-file").files[0];
+  $("s-p-file").value = "";
+  if (!f) return;
+  try {
+    const doc = JSON.parse(await f.text());
+    const items = Array.isArray(doc) ? doc : doc.items;
+    if (await presetAction({action: "import", items})) { fillPresets(""); toast("success", t("ld.p.imported", {n: items.length}), "", 3000); }
+  } catch (e) { toast("error", t("ld.p.failed"), e.message, 7000); }
+};
+
+// ------------------------------------------------------------------ language
+try { $("lang-select").value = localStorage.getItem("strata.lang") || "auto"; } catch (e) { /* ignore */ }
+$("lang-select").onchange = () => {
+  try { localStorage.setItem("strata.lang", $("lang-select").value); } catch (e) { /* ignore */ }
+  location.reload();
+};
+applyI18n();
+initQuick();
+
 // ------------------------------------------------------------------ start
 setBusy(false);
 renderChat();
 const startQuestion = new URLSearchParams(location.search).get("q");   // /?q=... starts a chat (a shortcut)
 if (startQuestion) history.replaceState(null, "", location.pathname + location.hash);
-loadHealth().then(loadMcp).then(() => { if (startQuestion) { $("input").value = startQuestion; send(); } });
+loadHealth().then(loadMcp).then(() => { updateMeter(); if (startQuestion) { $("input").value = startQuestion; send(); } });
 showTab(location.hash.slice(1) || "chat");
 poll();
