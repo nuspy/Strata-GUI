@@ -38,6 +38,27 @@ function Shot([System.Diagnostics.Process]$p, [string]$name) {
 }
 function Health { try { (Invoke-RestMethod "http://127.0.0.1:$Porta/health" -TimeoutSec 2).service -eq 'strata' } catch { $false } }
 
+# 0. lo stato dell'app passa in %APPDATA%\StrataPannello: una copia una tantum di quello vecchio (cartelle di prova)
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "strata-app-test-$PID"
+New-Item -ItemType Directory -Path (Join-Path $tmp 'local\Strata') -Force | Out-Null
+'{"lastModel":"C:/m/x.gguf"}' | Set-Content (Join-Path $tmp 'local\Strata\app-state.json')
+$m = Start-Process $exe -ArgumentList @('--solo-migrazione', '--dati', (Join-Path $tmp 'roaming')) -Environment @{ LOCALAPPDATA = (Join-Path $tmp 'local') } -Wait -PassThru
+$copiato = Test-Path (Join-Path $tmp 'roaming\app-state.json')
+Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+if ($m.ExitCode -eq 0 -and $copiato) { Write-Host '  [ok]  app-state.json copiato da LOCALAPPDATA ad APPDATA' -ForegroundColor Green }
+else { Write-Host '  [X]   migrazione di app-state.json' -ForegroundColor Red; exit 1 }
+
+# 1. senza --subito l'app si apre sul Loader (il server web parte senza modello)
+$app = Start-Process $exe -ArgumentList @('--mock', '--porta', $Porta, '--profilo', 'Valori sicuri', '--base', $Config) -PassThru
+$t = Get-Date
+while (-not (Health) -and ((Get-Date) - $t).TotalSeconds -lt 60) { Start-Sleep 1 }
+if (-not (Health)) { throw 'il server finto non risponde' }
+Start-Sleep 6
+Shot $app 'app-loader.png'
+Start-Process $exe -ArgumentList @('--mock', '--porta', $Porta, '--spegni') -Wait
+$app.WaitForExit(60000) | Out-Null
+Start-Sleep 2
+
 $app = Start-Process $exe -ArgumentList @('--mock', '--porta', $Porta, '--subito', '--profilo', 'Valori sicuri', '--base', $Config) -PassThru
 $t = Get-Date
 while (-not (Health) -and ((Get-Date) - $t).TotalSeconds -lt 60) { Start-Sleep 1 }
