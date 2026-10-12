@@ -215,7 +215,8 @@ internal sealed class MainForm : Form
         var url = $"http://127.0.0.1:{host.Port}/{hash}";
         if (web.CoreWebView2 != null)                    // a restart: the same view, the new server
         {
-            web.CoreWebView2.Navigate(url);
+            // a fresh document (the same URL but the hash would only scroll the old page)
+            web.CoreWebView2.Navigate($"http://127.0.0.1:{host.Port}/?r={DateTime.Now.Ticks}{hash}");
             web.Visible = true; loading.Visible = false; ready = true;
             tray.Text = $"Strata · porta {host.Port}";
             return;
