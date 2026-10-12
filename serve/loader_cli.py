@@ -233,11 +233,12 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
                                 f"Loader (Prepare), or: {hint}",
                        "error_it": f"modello: {rec['name']} non è ancora preparato ({rec['reason']['it']}). Preparalo "
                                    f"nel Loader («Prepara»), oppure: {hint}"}
+    from serve.loader_api import with_measured_host   # noqa: PLC0415
     if rec is None:                                   # the base config's own model: its engine log's figures
-        mprof = L.model_profile(cfg.get("log"))
+        mprof = with_measured_host(L.model_profile(cfg.get("log")), cfg.get("model_name") or "")
         mtp_dir = L.form_from_config(cfg).get("mtp_path") or ""
     else:
-        mprof = M.model_profile(rec)
+        mprof = with_measured_host(M.model_profile(rec), rec["slug"])
         mtp_dir = rec.get("mtp") or ""
     snap = snapshot_now(int(cfg.get("gpu") or 0) if str(cfg.get("gpu") or 0).isdigit() else 0)
     if prof.get("builtin"):                            # "Valori sicuri": computed for this PC and this model now
@@ -310,7 +311,9 @@ def wizard(base: Path, model: str | None, display: str, share, vram_gb: float | 
     if rec is None and not L.same_path(want, cur):
         return 3, {"ok": False, "error": f"model: {want} is not in the models folder",
                    "error_it": f"modello: {want} non è nella cartella dei modelli"}
-    prof = M.model_profile(rec) if rec else L.model_profile(cfg.get("log"))
+    from serve.loader_api import with_measured_host   # noqa: PLC0415
+    prof = with_measured_host(M.model_profile(rec), rec["slug"]) if rec else \
+        with_measured_host(L.model_profile(cfg.get("log")), cfg.get("model_name") or "")
     mtp = (rec or {}).get("mtp") or ("" if rec else L.form_from_config(cfg).get("mtp_path") or "")
     mmproj = ((rec or {}).get("projectors") or [""])[0] if rec else (L.form_from_config(cfg).get("mmproj") or "")
     sampling = (rec or {}).get("sampling") or M.model_sampling(want)

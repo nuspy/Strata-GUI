@@ -86,7 +86,30 @@ def snapshot(svc, cfg: dict, prof: dict) -> dict:
             host = pm["private"] / L.MIB - prof["arena_mib"] - snap["engine_vram_mib"]
             if 256 <= host <= 65536:                         # a plausible host part: measured beats the default
                 snap["host_mib"] = host
+                remember_host(svc.model, host)
     return snap
+
+
+def remember_host(model: str, host_mib: float) -> None:
+    """The engine's host part (private bytes - arena - its VRAM) measured with the model loaded, kept per model in
+    settings.json, so a plan made while it is unloaded (the app's start, the wizard) does not fall back to the 3.9 GiB
+    of DEFAULT_PROFILE (on this PC the real commit was ~1.7 GiB above such a plan).  Written only when it moved by more
+    than 256 MiB."""
+    try:
+        known = dict(L.load_settings().get("host_mib") or {})
+        if model and abs(float(known.get(model) or 0) - host_mib) > 256:
+            known[model] = round(host_mib, 1)
+            L.save_settings(host_mib=known)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def with_measured_host(prof: dict, model: str) -> dict:
+    """`prof` with the host part measured for `model` (remember_host), when there is one."""
+    v = (L.load_settings().get("host_mib") or {}).get(model)
+    if isinstance(v, (int, float)) and 256 <= v <= 65536:
+        prof = {**prof, "host_mib": float(v), "sources": {**prof.get("sources", {}), "host_mib": "measured"}}
+    return prof
 
 
 def _calibration(svc, form: dict):
@@ -122,7 +145,8 @@ def model_brief(rec: dict | None) -> dict | None:
 def predict(svc, cfg: dict, form: dict) -> dict:
     v = L.validate(form)
     rec = model_of(cfg, v)
-    prof = L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"), getattr(svc.engine, "info", None))
+    prof = with_measured_host(L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
+                                              getattr(svc.engine, "info", None)), svc.model)
     if rec is not None:                                  # another model: its own arena, slots, PLE rows, dense weights
         prof = M.model_profile(rec)
         if rec.get("mtp"):
@@ -214,8 +238,8 @@ def model_context(svc, cfg: dict, model_id: str | None = None) -> dict:
         mmproj = (rec.get("projectors") or [""])[0]
         sampling = rec.get("sampling") or M.model_sampling(rec["id"])
     else:
-        prof = L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
-                               getattr(svc.engine, "info", None))
+        prof = with_measured_host(L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
+                                                  getattr(svc.engine, "info", None)), svc.model)
         model = saved.get("model", "")
         name = M.display_name(model) if model else ""
         cur = M.find(model, model) if model else None

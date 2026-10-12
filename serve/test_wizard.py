@@ -134,6 +134,15 @@ class Settings(unittest.TestCase):
         self.assertEqual((p25["basis"]["reserve_frac"], p15["basis"]["reserve_frac"]), (0.25, 0.15))
         self.assertAlmostEqual(p15["commit"]["usable_mib"] - p25["commit"]["usable_mib"], 144 * 1024 * 0.10, delta=1)
 
+    def test_the_measured_host_part_is_kept(self):
+        prof = {**PROF, "sources": {}}
+        self.assertEqual(loader_api.with_measured_host(prof, "orca")["host_mib"], PROF["host_mib"])
+        loader_api.remember_host("orca", 5650.0)            # measured with the model loaded (~1.7 GiB above 3.9)
+        loader_api.remember_host("orca", 5700.0)            # moved less than 256 MiB: not written again
+        got = loader_api.with_measured_host(prof, "orca")
+        self.assertEqual((got["host_mib"], got["sources"]["host_mib"]), (5650.0, "measured"))
+        self.assertEqual(loader_api.with_measured_host(prof, "other")["host_mib"], PROF["host_mib"])
+
     def test_save_machine_default(self):
         f = L.validate({**L.SAFE_DEFAULTS, "mtp_path": "mtp/rt-orca", "vram_reserve_mib": 2560})
         out = L.save_machine_default(f, {"vram_gib": 27.8}, L.chat_preset_from({"temperature": 1.0, "top_k": 20}),
