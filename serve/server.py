@@ -5063,7 +5063,8 @@ def make_handler(svc: Service):
             if path == "/config":
                 self._config_post()
                 return
-            if path in ("/loader/predict", "/loader/apply", "/loader/calibrate", "/loader/profiles", "/presets"):
+            if path in ("/loader/predict", "/loader/apply", "/loader/calibrate", "/loader/profiles", "/presets",
+                        "/chat/fit"):
                 self._loader_post(path)
                 return
             if path in ("/unload", "/load") and not self._control_body():
@@ -5333,10 +5334,12 @@ def make_handler(svc: Service):
             """POST /loader/predict | apply | calibrate: JSON from Strata's own page on this PC (the key is checked
             before)."""
             body = self._body()
-            if path != "/presets" and not self._loopback():
+            chat = path in ("/presets", "/chat/fit")          # the chat's own: any client with the key, not only here
+            if not chat and not self._loopback():
                 return
-            if not self._own_page("the model's engine settings can be changed" if path != "/presets"
-                                  else "presets can be changed"):
+            if not self._own_page("presets can be changed" if path == "/presets" else
+                                  "the chat's context can be fitted" if path == "/chat/fit" else
+                                  "the model's engine settings can be changed"):
                 return
             from serve import loader_api, loader
             try:
@@ -5348,6 +5351,9 @@ def make_handler(svc: Service):
                 return
             if path == "/presets":
                 self._json(*loader_api.presets(req))
+                return
+            if path == "/chat/fit":
+                self._json(*loader_api.chat_fit(svc, req))
                 return
             if path == "/loader/profiles":
                 self._json(*loader_api.profiles(svc, req))

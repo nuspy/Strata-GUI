@@ -295,6 +295,54 @@ def presets(req: dict | None = None) -> tuple[int, dict]:
     return 200, {"items": items}
 
 
+# ------------------------------------------------------------------------------------------------ the chat's context
+def chat_fit(svc, req: dict) -> tuple[int, dict]:
+    """POST /chat/fit: the chat's messages fitted to the context by the chosen policy (serve/context_fit.py), counted
+    with this server's tokenizer; compaction asks the model once (through the server's own API)."""
+    from serve import context_fit as CF
+    from serve.frontend import openai_to_messages
+
+    messages = req.get("messages")
+    if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) for m in messages):
+        return 400, {"error": {"type": "invalid_request_error", "message": "messages: a list of chat messages"}}
+    ctx = svc.reported_ctx()
+    asked = req.get("context")
+    if isinstance(asked, int) and not isinstance(asked, bool) and 0 < asked < (ctx or asked + 1):
+        ctx = asked
+    if not ctx:
+        return 503, {"error": {"type": "server_error", "message": "the context size is not known yet (the engine is "
+                               "starting)"}}
+    reserve = req.get("reserve", 4096)
+    threshold = req.get("threshold", 0.8)
+    keep = req.get("keep_recent", 4)
+    if isinstance(reserve, bool) or not isinstance(reserve, int) or reserve < 0 or \
+            isinstance(keep, bool) or not isinstance(keep, int) or not 1 <= keep <= 64 or \
+            isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+        return 400, {"error": {"type": "invalid_request_error",
+                               "message": "reserve: tokens >= 0; keep_recent: 1-64; threshold: a number"}}
+
+    def count(msgs):
+        m, tools, kw = openai_to_messages({"messages": msgs})
+        return len(svc.encode_prompt(m, tools, kw))
+
+    def summarize(system, user):
+        post = getattr(svc, "loader_post", None) or _self_post(svc)
+        r = post({"model": svc.model, "stream": False, "reasoning_effort": "none", "temperature": 0.2,
+                  "max_tokens": CF.MAX_SUMMARY_TOKENS, "strata_checkpoint": False,
+                  "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        return ((r.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+
+    try:
+        out = CF.fit(messages, str(req.get("policy") or "stop"), count, ctx, min(reserve, ctx // 2), summarize,
+                     float(threshold), keep)
+    except (ValueError, TypeError, KeyError) as e:
+        return 400, {"error": {"type": "invalid_request_error", "message": str(e)}}
+    except (RuntimeError, OSError) as e:                  # the summary request failed
+        return 502, {"error": {"type": "server_error", "message": f"the compaction failed: {e}",
+                               "message_it": f"la compattazione non è riuscita: {e}"}}
+    return 200, out
+
+
 # ------------------------------------------------------------------------------------------------ calibration
 def _self_post(svc):
     url = f"http://127.0.0.1:{svc.http_port}/v1/chat/completions"
