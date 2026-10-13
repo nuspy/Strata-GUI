@@ -2,7 +2,7 @@
 
 > **This is Strata GUI, a fork** of [Strata by Niko1221](https://github.com/Niko1221/Strata) (MIT). What the fork
 > adds - the Loader, the models folder and model picker, load profiles, the Windows app Strata GUI (StrataGUI.exe), `--ple-ram`, port
-> 7232 - and how to start it are in **[README-FORK.md](README-FORK.md)**. The text below is the upstream README.
+> 7232 - and how to start it are in **[README-FORK.md](README-FORK.md)** ([italiano](README-FORK.it.md)). The text below is the upstream README.
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Español](README.es.md) · [Português](README.pt-BR.md)
 

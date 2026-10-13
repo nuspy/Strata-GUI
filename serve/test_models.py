@@ -523,7 +523,7 @@ class ProfileModel(Base):
             self.assertEqual((g("--pack"), M.norm(g("--native")), M.norm(g("--ple-gguf")), g("--mtp")),
                              ("packs/flash-test", M.norm(self.fx.s1), M.norm(self.fx.s1), "mtp/rt"))
             self.assertEqual(out["model_label"], "Flash-Next-Test-IQ3_XXS")
-            self.assertIn("modello, shard 2", out["files"])
+            self.assertIn("model, shard 2", out["files"])                      # English unless Italian is chosen
             # the default profile still runs the base config's model; --model of one to prepare is refused
             code, out = loader_cli.resolve(base, None, None, True)
             self.assertEqual((code, out["model"]), (0, "orca"))
