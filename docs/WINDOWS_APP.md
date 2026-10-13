@@ -65,9 +65,13 @@ pwsh -File .\Ferma-Strata.ps1 --port 7300                             # -prova: 
 
 - An unknown `--config` lists the available profile names and exits with 1. `--port` must be between 1 and 65535 and
   overrides the profile's port.
-- If a Strata server from this folder already answers on **any** port, the script starts nothing: `-gui` opens the app
-  (which asks *Collegati / Cambia modello*), `-browser` opens the browser on it, `-server` prints the address, profile
-  and model and exits with 0.
+- If a Strata server from this folder already answers on **any** port: `-gui` opens the app (which asks *Collegati /
+  Cambia modello*), `-browser` opens the browser on it. `-server` compares the load settings asked for (without
+  `--config`: the current default profile) with the running server's: the same, it attaches and exits with 0;
+  different, a window lists the differences and asks *Riusa il server avviato* / *Riavvia con i nuovi parametri*
+  (`-riusa` / `-riavvia` answer in advance; no desktop and no answer, or no answer in 60 s: reuse). See
+  [README-FORK.md](../README-FORK.md#starting-it-the-app-the-browser-the-server).
+- Messages in English, or Italian with `--lang it` / `STRATA_LANG=it` / the per-user setting.
 - The memory checks keep the per-user share of the RAM and of the commit limit free (15% unless the wizard changed
   it); the page file never grows.
 - `-Sfondo` (= `-server`) and `-SenzaBrowser` are old names that still work, with a note. `-perApp` is the app's own.
@@ -81,10 +85,11 @@ pwsh -File .\Ferma-Strata.ps1 --port 7300                             # -prova: 
 **Start a server:**
 
 ```powershell
-pwsh -File <Strata>\Avvia-Strata.ps1 -server --config "<profile>" --port <N>
+pwsh -File <Strata>\Avvia-Strata.ps1 -server --config "<profile>" --port <N> -riusa
 ```
 
-This runs in the background, with no window, app or browser. It returns once the model is loaded (exit 0), or exits
+This runs in the background, with no window, app or browser. `-riusa` keeps a running server even when its settings differ (`-riavvia` replaces it); without either, a
+server with other settings is reused after 60 s with no answer. It returns once the model is loaded (exit 0), or exits
 with 1 and a reason (an unknown profile, not enough memory, the port taken). Its output can be read through a pipe: the
 server does not keep the caller's handles open. If a server is already running, the script says so and exits with 0;
 read the address from its output.

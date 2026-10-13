@@ -1,11 +1,12 @@
 # Strata GUI - a fork of Strata
 
+**English** · [Italiano](README-FORK.it.md)
+
 This repository is a fork of **[Strata](https://github.com/Niko1221/Strata)** by Niko1221 and the Strata
 contributors, released under the [MIT License](LICENSE). The upstream README is kept unchanged in
 [README.md](README.md) (and its translations); everything the engine does comes from that project. This page
-describes what the fork - **Strata GUI** - adds and how to run it. The name is the fork's; the engine
-(`strata.exe`), the server's code, the scripts' file names and the per-user folder `%APPDATA%\StrataPannello`
-keep theirs.
+describes what the fork - **Strata GUI** - adds and how to use it. The name is the fork's; the engine (`strata.exe`),
+the server's code, the scripts' file names and the per-user folder `%APPDATA%\StrataPannello` keep theirs.
 
 Licences:
 
@@ -18,6 +19,22 @@ Licences:
   may add their own terms. The Loader shows the licence each GGUF declares in its header (`general.license`), but
   the model card is what counts.
 
+## Contents
+
+- [How Strata works](#how-strata-works)
+- [What this fork adds](#what-this-fork-adds)
+- [Requirements and build](#requirements-and-build)
+- [Starting it: the app, the browser, the server](#starting-it-the-app-the-browser-the-server)
+- [Using it as a server (OpenAI and Anthropic APIs)](#using-it-as-a-server-openai-and-anthropic-apis)
+- [Models: the folder, the status, the choice](#models-the-folder-the-status-the-choice)
+- [Load settings, one by one](#load-settings-one-by-one)
+- [Chat (inference) settings, one by one](#chat-inference-settings-one-by-one)
+- [Valori sicuri, the wizard and Machine Default](#valori-sicuri-the-wizard-and-machine-default)
+- [Calibration](#calibration)
+- [Language](#language)
+- [Where your settings live](#where-your-settings-live)
+- [Changes in this round](#changes-in-this-round)
+
 ## How Strata works
 
 Strata runs one model family, Qwen3.8-Flash-Next (architecture `qwen4exp`: 48 layers, 512 experts per layer, 10
@@ -26,211 +43,66 @@ experts per token, a per-layer n-gram table), on a PC whose graphics card is far
 - **Expert tiers.** The dense part of the model (attention, shared experts, embeddings, the head) lives in VRAM.
   The routed experts (most of the model) live in an *expert arena* in RAM. The VRAM that is left becomes an *expert
   cache*: the most frequently routed experts (ranked by an expert profile) are copied there. An expert found in
-  VRAM is computed on the GPU; a missed one is computed by a pool of CPU workers on the copy in RAM. On PCs with
-  little RAM the experts can also be read from the GGUF on the SSD (the low-RAM modes set up by `setup.py`).
-  The share of experts found in VRAM (the hit rate) is the main lever on speed.
-- **MTP speculative decoding.** A small draft layer (the model's multi-token-prediction block, packed into an MTP
-  runtime such as `mtp/rt`) proposes up to `--spec` tokens; the model checks the whole window in one pass and keeps
-  the accepted prefix. `--spec-min-p` sets how sure the draft must be to extend the window. A fine-tune that ships
-  its own MTP draft GGUF (OrcaRouter does) can use it through `tools/mtp_overlay.py`.
+  VRAM is computed on the GPU; a missed one is computed by a pool of CPU workers on the copy in RAM. The share of
+  experts found in VRAM (the hit rate) is the main lever on speed.
+- **MTP speculative decoding.** A small draft layer proposes up to `--spec` tokens; the model checks the whole window
+  in one pass and keeps the accepted prefix. `--spec-min-p` sets how sure the draft must be to extend the window.
 - **Prompt chunking.** Long prompts are read in chunks (`--prefill auto`: up to 8,192 tokens, or 16K / 32K
   variants); bigger chunks read faster and borrow expert-cache slots for their buffers while they run.
-- **The n-gram table (PLE) and `--ple-ram`.** Each token also looks up rows of a large per-layer embedding table
-  (~27-29 GB, `per_layer_token_embd`), which stays in the GGUF on disk. `--ple-ram off|auto|full|<N>GiB` puts all
-  of it, or a row cache of a given size, in RAM. `auto` takes the RAM that is left once the experts are in place,
-  keeping 15% of the physical RAM and 15% of the Windows commit limit free.
+- **The n-gram table (PLE).** Each token also looks up rows of a large per-layer table (~27-29 GB) that stays in the
+  GGUF on disk; `--ple-ram` puts all of it, or a row cache, in RAM.
 
 ## What this fork adds
 
-- **Default port 7232** (upstream used 8080) in the server, setup, scripts, Docker, tools and docs.
-- **`--ple-ram`** in the engine: the n-gram table in RAM (a CLOCK row cache sized in bytes, or the whole table copied
-  in the background), with the 15% RAM and commit-limit reserve.
-- **Windows build safeguards**: `_CL_`/`CL` environment variables are cleared after `vcvars` (they break MSVC/CUDA
-  builds), and a configure whose ggml-cpu would be scalar on an AVX2 CPU stops.
-- **OrcaRouter Qwen3.8-Flash-Next Uncensored IQ3_XXS** on Windows (docs/ORCA.md): `--compat-bf16` packing and its own
-  MTP draft (`tools/mtp_overlay.py`).
-- **The Loader** (web app tab *Loader* / *Carica modello*): the engine settings with their VRAM, RAM and commit plan
-  and the predicted speed before anything is loaded, calibration, reload; **load profiles** (named sets of settings,
-  one of them the default); **"Valori sicuri"** computed for your PC and model.
-- **The configuration wizard and "Machine Default"** (below): it reads the PC (including which graphics card drives
-  the monitors), asks what to leave to other programs, computes and optionally measures the settings, and saves them
-  as the default load profile and Chat preset.
-- **The models folder**: choose the folder with your GGUF files; Strata lists them with their status, prepares the
-  compatible ones, and lets you pick the model (below).
-- **"VRAM to leave free"**: a prominent control for `--vram-reserve-mib` (below).
-- **Chat settings**: they start from the sampling the model's GGUF recommends; sampling presets saved on the PC,
-  **context policies** when a conversation outgrows the context (stop at the limit, rolling window, or compaction by
-  the model, `POST /chat/fit`) with a context meter, **structured output** (`response_format` JSON object / JSON
-  schema, validated and regenerated on failure).
+- **Strata GUI (StrataGUI.exe)**, the main interface on Windows: the web app in its own window (WebView2), opened on
+  the Loader, with a tray icon; the scripts open it by default.
+- **The Loader** (web tab *Loader* / *Carica modello*): every engine setting with its VRAM, RAM and commit plan and
+  the predicted speed before anything is loaded, calibration, reload; **load profiles**; **Valori sicuri** computed
+  for your PC and model.
+- **The configuration wizard and Machine Default**: it reads the PC (including which graphics card drives the
+  monitors), asks what to leave to other programs, computes and optionally measures the settings, and saves them as
+  the default load profile and Chat preset.
+- **The models folder**: the GGUF files with their status, the preparation of compatible ones, the model picker.
+- **Chat settings that start from the model's own sampling** (its GGUF header), presets saved on the PC, context
+  policies (stop, rolling window, compaction), structured output.
 - **Scripts** `Avvia-Strata.ps1` / `Ferma-Strata.ps1` with the same options as Basalt's (`-gui` / `-browser` /
-  `-server`, `--config`, `--model`, `--port`, `--vram-libera`), attach-to-running, processes managed by PID file,
-  port owner and full executable path only.
-- **Strata GUI (StrataGUI.exe)**, the main interface on Windows: the web app in its own window (WebView2), opened on the
-  Loader, with a tray icon.
-- Italian and English in the new parts of the web app.
+  `-server`), the question before replacing a running server, processes handled by PID file, port owner and full
+  path only - never by name.
+- **English and Italian** in the app, the scripts, the command line, the web page and the wizard.
+- Port 7232 by default; `--ple-ram` in the engine; Windows build safeguards (`_CL_`/`CL` cleared); OrcaRouter
+  IQ3_XXS support (docs/ORCA.md).
 
-## Requirements
+## Requirements and build
 
 - An NVIDIA (CUDA) or AMD (HIP) graphics card with 12 GB or more, 64 GB of RAM or more for the full models (see
   [docs/MODELS.md](docs/MODELS.md)), an SSD.
-- Windows 10 or 11, or Linux. The web app and the server run on both; the PowerShell scripts and StrataGUI.exe
-  are for Windows (run the scripts with PowerShell 7, `pwsh`).
-- Python 3.10+ in `.venv` (created by setup), with `requirements.txt` and llama.cpp's `gguf-py` (setup fetches it;
-  `STRATA_GGUF_PY` can point to it).
-- For StrataGUI.exe: the .NET 8 Desktop Runtime and the Microsoft Edge WebView2 Runtime (included in Windows 11;
-  without it the app offers to open Strata in the browser). Building it needs the .NET 8 SDK.
-
-## Build
-
+- Windows 10 or 11, or Linux. The web app and the server run on both; the PowerShell scripts and Strata GUI are for
+  Windows (run the scripts with PowerShell 7, `pwsh`).
+- Python 3.10+ in `.venv` (created by setup), with `requirements.txt` and llama.cpp's `gguf-py`.
+- For Strata GUI: the .NET 8 Desktop Runtime and the Microsoft Edge WebView2 Runtime (in Windows 11; without it the
+  app offers the browser). Building it needs the .NET 8 SDK.
 - The engine, the virtual environment and a first model: `SETUP.bat` (Windows) or `./setup.sh` (Linux), as in the
-  upstream README; `--help` lists the choices. On Windows, building from source needs the Visual Studio Build Tools (MSVC)
-  and the CUDA toolkit (or the HIP SDK); the build scripts clear `_CL_`/`CL` themselves.
-- The app: `pwsh -File desktop\build.ps1` writes `desktop\dist\StrataGUI\StrataGUI.exe`.
+  upstream README. The app: `pwsh -File desktop\build.ps1` writes `desktop\dist\StrataGUI\StrataGUI.exe`.
 
-## Models: the folder, the status, the choice
+## Starting it: the app, the browser, the server
 
-The first time, the Loader (in the app or in the browser) asks for the **models folder** - where your GGUF files are.
-It suggests the folders it finds on your PC (LM Studio's `~/.lmstudio/models` and `~/.cache/lm-studio/models`, the
-Hugging Face cache `~/.cache/huggingface/hub`, `HF_HOME` / `HF_HUB_CACHE`) and checks that the folder exists and can
-be read. It is saved per user and can be changed in the Loader, in *About > Settings* and in the app.
-
-The folder is scanned recursively; only GGUF headers are read (never the weights), and the result is cached by path,
-size and modification time. Split models (`-00001-of-0000N`) count as one. Each model gets a status:
-
-- **Pronto** (ready): a pack for it exists (`packs/<name>` with the tokenizer, its `native_experts.txt` naming this
-  file) and an MTP runtime.
-- **Da preparare** (to prepare): Qwen3.8-Flash-Next's architecture and geometry, and expert formats the engine's GPU
-  kernels support (gate/up IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_XS, Q2_0, Q4_0, Q4_1, Q4_K, Q5_0, Q5_K,
-  Q8_0; down IQ4_NL, IQ4_XS, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0 - each only where a row holds whole blocks). **Prepara** runs the documented
-  steps in the background with a log: `tools/iq_pack.py` (with `--compat-bf16` when small projections are stored
-  quantized), and the MTP runtime (`mtp_fetch` / `mtp_pack` / `mtp_rt`, or `mtp_overlay` when the folder has the
-  model's own MTP draft). It first checks the disk space and that less than 75% of the commit limit is in use.
-- **Non compatibile** (not compatible), with the reason: another architecture, another geometry, expert formats
-  without GPU kernels (for example Q2_K or Q3_K experts), missing shards, a truncated file. Image projectors
-  (`mmproj`) and MTP draft GGUFs are listed as such and attached to the model in the same folder.
-
-**Which model the server serves** (`Avvia-Strata.ps1`, StrataGUI.exe):
-
-1. `--model "<path or name>"` - a GGUF (any shard of a split model) or a model's name from the folder;
-2. else the model of the load profile named with `--config`;
-3. else the **default server model** - set in the Loader with *Usa come modello predefinito per il server*, stored
-   per user;
-4. else the model of the base run config `strata-orca-iq3_xxs.json`, if that file exists;
-5. else the script stops and says how to choose one.
-
-A model to prepare stops with instructions (or is prepared in the window with `-Prepara`); an incompatible one is
-refused with its reason. Load profiles store their model; the profile dropdown shows it.
-
-## VRAM to leave free
-
-*VRAM da lasciare libera* (Loader, the reload card in *About*, the wizard; `--vram-reserve-mib`, or `--vram-libera
-<GB>` for the scripts and the app) is the VRAM the engine leaves untouched for the desktop, the browser, other
-programs and the driver. With `--expert-cache auto` the experts take everything else, so:
-
-- **less reserve**: more experts in VRAM, a higher hit rate, faster answers - but if another program needs VRAM the
-  desktop can stutter or the engine can fail an allocation;
-- **more reserve**: fewer experts in VRAM, a little slower; on Windows also **less commit** (the driver charges the
-  engine's VRAM to the commit), which helps on PCs whose commit limit is tight.
-
-While you move it, the Loader recomputes the VRAM left for the experts, how many of the model's experts fit (for
-example "8,152 of 24,576"), the hit rate, the decode and prompt speeds, the n-gram cache and the commit. It warns
-below 1 GiB, and below 1.5 GiB while other programs use the GPU (it lists them through NVML). The computed safe value
-is about 3/16 of the card, between 1 and 6 GiB (6 GiB on a 32 GB card, 2 GiB on a 12 GB card); the wizard proposes
-its own from what drives the monitors (below). Lower it in steps while you watch the hit rate, and keep more free if
-you game or render on the same GPU.
-
-## "Valori sicuri" (safe values)
-
-The built-in profile is computed from this PC now and the chosen model, with the values measured best on the PC the
-Loader was written on: 4-bit KV all in VRAM; `--prefill auto` (up to 8,192-token chunks); MTP with a 4-token window
-and `--spec-min-p 0.5` when the model has an MTP runtime; `--ple-ram auto`; `--expert-cache auto`; the VRAM reserve
-above; the longest context of 262,144 / 131,072 / 65,536 / 32,768 / 16,384 / 8,192 tokens whose plan keeps the
-chosen share of the RAM and of the commit limit free (15% unless the wizard changed it; the page file is never
-counted on) with at least 1 GiB of experts on the GPU; on a hybrid CPU with more efficiency than performance cores,
-the performance cores less one plus half of the efficiency cores as CPU workers. *Why these values* lists the reason
-for each. Example: on an i9-14900K (8 P + 16 E cores), RTX 5090 32 GB and 128 GB of RAM with OrcaRouter IQ3_XXS this
-gave 262,144 tokens, 6 GiB free, 15 CPU workers; measured there (2026-10-12): 188 tok/s without reasoning, 128 tok/s
-on a long reasoning answer, 98.2-98.4% of the experts found in VRAM, ~61% of the drafts accepted, 892 tok/s prompt
-reading with 512-token chunks.
-
-## The configuration wizard and "Machine Default"
-
-*Configurazione guidata* (in the Loader's *Carica* card; the app proposes it on its first start while no Machine
-Default exists; `python -m serve.loader_cli wizard` without a page) finds the settings for this PC and saves them:
-
-1. **This PC.** RAM, the commit limit and how much of it is in use, the page file (which must never grow), the CPU's
-   performance and efficiency cores, the GPU (name, VRAM, compute capability; a card that is not a Blackwell is
-   noted, since the measured speeds come from an RTX 5090), and **which card drives the monitors**: Windows' display
-   outputs (the adapter of the primary monitor, the outputs attached to the desktop) and NVML's display-active flag.
-   The detection is shown and asked to confirm: *the main monitor*, *only a secondary monitor* (also one that is off,
-   which NVML still reports) or *no monitor* on the compute GPU. Many PCs drive the monitor from the processor's
-   graphics (an Intel UHD 770 here), so the big card needs almost no VRAM for the desktop.
-2. **What to leave to other programs.** The share of the RAM and of the commit limit to keep free (15% proposed,
-   10-50%; it becomes a per-user setting that the Loader and the scripts use; the page file never grows whatever the
-   share), and the VRAM to leave free: 0.5 GiB, plus ~1.5 GiB when the card drives the main monitor or ~0.4 GiB
-   when it drives only a secondary one. What the other programs hold on the card now is shown but not added:
-   `--expert-cache auto` takes only the VRAM that is free when the model loads.
-3. **The model** chosen in the Loader, with the sampling its GGUF recommends.
-4. **The computed settings** ("Valori sicuri" with these answers), each with its reason, the plan and the speed.
-5. **Measure** (optional, 5-10 minutes, only while less than 75% of the commit limit is in use and with the model
-   the server runs): loads the settings, compares the memory really left free with the share (one context step
-   shorter and again when it is under it, at most twice) and calibrates, with a verify window of 3, 4 and 6 tokens
-   (the engine takes `--spec` only at its start, so each candidate is a reload); it keeps the fastest by the measured
-   decode (a tie goes to the shorter window) and loads it. The table shows
-   each candidate's speed, hit rate and the commit the engine really charges next to the plan's.
-6. **Save as Machine Default**: the load profile and the Chat preset "Machine Default" (the model's recommended
-   sampling), both made the defaults, and the answers in `settings.json`.
-
-*Ripristina Machine Default* (in the Loader next to *Ripristina valori sicuri*, and in the Chat settings next to
-*Model defaults*) puts those values back. *Valori sicuri* stays as the computed fallback.
-
-**Which load profile is the default** (the scripts without `--config`, the app): one chosen by hand with *Rendi
-predefinito* while it exists, else "Machine Default" once the wizard saved it, else "Valori sicuri". The wizard makes
-Machine Default the default when it saves.
-
-```powershell
-.venv\Scripts\python.exe -m serve.loader_cli wizard --dry                       # what it would save
-.venv\Scripts\python.exe -m serve.loader_cli wizard --display none --free-share 15 --vram-libera 2
-```
-
-`wizard` options: `--display auto|primary|secondary|none`, `--free-share` (15 or 0.15), `--vram-libera GB`,
-`--model`, `--port`, `--dry`, `--force` (save even when it does not fit now). Exit 0 saved, 2 does not fit (nothing
-saved), 3 invalid values or no model.
-
-## Chat settings: where they start
-
-The Chat drawer starts from the sampling the model's GGUF recommends (`general.sampling.temp`, `top_p`, `top_k`,
-`min_p`, `penalty_repeat`, ...; OrcaRouter IQ3_XXS declares temperature 1.0, top-p 0.95, top-k 20); `GET /props`
-reports them as `model_defaults`. Only when a model declares nothing, Qwen's generic 0.6 / 0.95 / 20 are used, and
-the drawer says so. *Model defaults* goes back to them.
-
-Each page (a browser, the app) remembers what it uses, in its own storage: the **default** (the "Machine Default"
-preset when it exists, else the model's values - followed when it changes), a **saved preset** (back to the default
-if it was deleted), or **values edited here**. The drawer shows which one is in use. Other API clients keep their own
-settings; *Use for other apps too* shares the page's values with them, as before.
-
-## Starting Strata
-
-The same options as Basalt's `Avvia-Basalt.ps1`; each with one or two dashes, in any case (`-gui`, `--gui`, `-GUI`),
-and `--name=value` too:
+`Avvia-Strata.ps1` has the same options as Basalt's `Avvia-Basalt.ps1`; each works with one or two dashes, in any
+case (`-gui`, `--gui`, `-GUI`), and as `--name=value` too:
 
 | Option | What it does |
 |---|---|
-| *(none)* = `-gui` | Opens **StrataGUI.exe** with `--config` / `--model` / `--port` / `--vram-libera`. The app starts the web server without the model and shows the Loader. The browser does not open; the address is printed and stays available. Without the built app: says how to build it and falls back to `-browser`. |
+| *(none)* = `-gui` | Opens **Strata GUI** with `--config` / `--model` / `--port` / `--vram-libera`. The app starts the web server **without the model** and shows the Loader. The browser does not open; the address is printed and stays available. Without the built app: says how to build it and falls back to `-browser`. |
 | `-browser` | The server tied to this window (closing it or Ctrl+C stops server and engine), the model loaded at once, the chat in the browser; no app. |
-| `-server` | The server only, detached from the window, no app and no browser; returns once the model is loaded (also when its output is read by an agent). Stop it with `Ferma-Strata.ps1`. |
+| `-server` | The server only, detached from the window, no app and no browser; returns once the model is loaded (also when an agent reads its output). Stop it with `Ferma-Strata.ps1`. |
+| `-riusa` / `-riavvia` | With `-server`: the answer, given in advance, to "a server with other settings is running" (below). |
 | `--config "<profile>"` | A load profile by name (else the default one). An unknown name lists the profiles and exits with 1. |
-| `--model "<path or name>"` | The model to serve (below). |
+| `--model "<path or name>"` | The model to serve. |
 | `--port N` | The port (1-65535), over the profile's. |
 | `--vram-libera GB` | The VRAM to leave free, over the profile's (same name and unit as Basalt). |
+| `--lang it\|en` | The language of the messages. |
 | `-prova` | Only the checks; starts nothing. |
 | `-prepara` | Prepare a "to prepare" model here, then start. |
 | `-TimeoutMinuti N` | How long to wait for the load (10). |
-
-When a Strata server of this folder already answers (any port): `-gui` opens the app, which asks *Collegati al
-server in esecuzione* or *Cambia modello*; `-browser` opens the browser on it; `-server` attaches, says which, and
-exits with 0. The old `-Sfondo` (now `-server`) and `-SenzaBrowser` still work, with a note. `-perApp` is internal:
-the app starts its server with it (tied to the app, no UI, the model not loaded).
 
 ```powershell
 pwsh -File Avvia-Strata.ps1                                   # the app, default profile and model
@@ -240,56 +112,276 @@ pwsh -File Avvia-Strata.ps1 -prova -server                    # only the checks
 pwsh -File Ferma-Strata.ps1 --port 7300                       # unload, stop that server and its engine (-prova: say what)
 ```
 
-The script checks the files, the memory (the chosen share of the RAM and of the commit limit free) and the VRAM,
-starts `python -m serve.server --engine strata --config <run config> --lazy` and loads the model with `POST /load`.
+The script checks the files, the memory (the chosen share of the RAM and of the commit limit free, the page file
+never counted on) and the VRAM, starts `python -m serve.server --engine strata --config <run config> --lazy` and loads
+the model with `POST /load`. The old `-Sfondo` (now `-server`) and `-SenzaBrowser` still work, with a note.
+
+**When a Strata server of this folder already answers** (on any port):
+
+- **`-gui`**: the app opens and asks *Collegati al server in esecuzione* (attach) or *Cambia modello* (stops only that
+  server, then starts its own and the Loader picks the model).
+- **`-browser`**: the browser opens on the running server.
+- **`-server`**: the load settings asked for are resolved as for a fresh start - **without `--config` the current
+  default profile** (Machine Default, or the one chosen by hand) - and compared with the running server's: the model
+  and every profile field (KV format, context, prefill, spec, spec-min-p, experts in VRAM, VRAM left free, n-gram
+  table, workers, parallel requests, conversation cache, images; not the port). For *Valori sicuri*, which is
+  computed from the memory free now, the fields that memory sizes are not compared while the server holds it.
+  - **The same**: the script attaches and exits with 0, as before.
+  - **Different**: a window lists the differences (*in use -> asked*) and asks **Riusa il server avviato** (reuse) or
+    **Riavvia con i nuovi parametri** (restart). `-riusa` / `-riavvia` answer in advance. Without a desktop the
+    console asks; with no desktop and no answer, or **no answer within 60 seconds, the server is reused** - a server is
+    never stopped without an answer. The decision is printed. A restart stops only that server (as `Ferma-Strata.ps1
+    --port` does) and starts one with the asked settings on the asked port.
+
 `Ferma-Strata.ps1` finds the server by its PID file or the port owner and stops only that process tree; it accepts
-`-port` / `--port` and `-prova`.
+`-port` / `--port`, `-prova` and `--lang`.
 
 On Linux (or by hand): `python -m serve.loader_cli resolve --base strata-orca-iq3_xxs.json --model "<model>"` writes
-the run config next to the base one (and prints the checks), then `python -m serve.server --engine strata --config
-<that file>`. `python -m serve.loader_cli --help` lists the other commands (`models`, `models-dir`, `default-model`,
-`prepare`, `profiles`, `running`, `wizard`).
+the run config next to the base one, then `python -m serve.server --engine strata --config <that file>`.
+`python -m serve.loader_cli --help` lists the other commands (`models`, `models-dir`, `default-model`, `prepare`,
+`profiles`, `running`, `compare`, `wizard`).
 
-Agents and scripts: `GET http://127.0.0.1:<port>/health` answers `{"service": "strata", "loaded": ..., "model":
-...}`; the API is OpenAI- and Anthropic-compatible under `/v1` (see the upstream README).
+### The app
 
-### The app is the main interface
+**Strata GUI** (`StrataGUI.exe` in `desktop\dist\StrataGUI\`) starts the web server without the model
+(`Avvia-Strata.ps1 -perApp`, inside a kill-on-close Job Object) and opens the web app on its **Loader**: the models
+folder (with a native *Browse…* folder picker), the model, the profiles, every setting, the VRAM to leave free, the
+predictions, *Valori sicuri* / *Machine Default*, the wizard and *Load*. The app and the browser show the same pages,
+so every setting is in both. Saving another model restarts the server (it reads the model's tokenizer at its start)
+and then loads it with the values chosen. `--subito` loads at once and opens the chat.
 
-**Strata GUI** (`StrataGUI.exe` in `desktop\dist\StrataGUI\`, built by `pwsh -File desktop\build.ps1`) starts the web server
-**without the model** (`Avvia-Strata.ps1 -perApp`, inside a kill-on-close Job Object) and opens the web app on its
-**Loader**: the models folder (with a native *Sfoglia…* folder picker), the model, the profiles, every setting, the
-VRAM to leave free, the predictions, *Valori sicuri* / *Machine Default*, the wizard and *Carica*. The app and the
-browser show the same pages, so every setting is in both. Saving another model restarts the server (it reads the
-model's tokenizer at its start) and loads it with the values chosen. `--subito` loads at once and opens the chat.
+Closing the window keeps the server running in the notification area (*Open*, *Reload with other settings…*, *Start
+a server only (for agents)…*, *Switch off*). The old native start dialog appears only when the web server cannot
+start, with the reason. Without the WebView2 runtime the app offers the browser. The icon is a white "S" on green with
+a "GUI" badge from 32 px up (`desktop\StrataApp\make_icon.py`); the web page's favicon is the same "S".
 
-Closing the window keeps Strata running in the notification area (*Apri*, *Ricarica con altri parametri…*, *Avvia
-solo server (per agenti)…*, *Spegni*). If a server is already running, it offers *Collegati al server in esecuzione* or
-*Cambia modello* (stops only that server, then its own and the Loader). The old native start dialog appears only when
-the web server cannot start, with the reason. Without the WebView2 runtime the app offers the browser.
+## Using it as a server (OpenAI and Anthropic APIs)
 
-The browser: `http://127.0.0.1:7232/` - the chat, the Monitor, the Loader and About.
+Start a server (`-server` for a headless one, or keep the app or the browser open) and point any client at
+`http://127.0.0.1:7232` (or the port you chose). Only this PC can reach it unless the config says `"host":
+"0.0.0.0"` - then set an API key.
+
+| API | Endpoints |
+|---|---|
+| OpenAI | `POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models` |
+| Anthropic | `POST /v1/messages`, `POST /v1/messages/count_tokens` |
+| Server | `GET /health`, `GET /v1/status`, `GET /props` (with `model_defaults`, the sampling the model recommends), `POST /load`, `POST /unload` |
+
+- **Model name**: one model per server; any `model` name is accepted. `GET /v1/models` lists the served name (the run
+  config's `model_name`, for example `orcarouter-qwen3.8-flash-next-uncensored-iq3_xxs`) and its aliases.
+- **API key**: none by default. With `--api-key`, `STRATA_API_KEY` or `"api_key"` in the run config, every `/v1/*`
+  request needs `Authorization: Bearer <key>` or `x-api-key: <key>` (both SDKs send one of them); the web page asks
+  for it under *About > Settings*.
+- **Streaming**: `"stream": true` (server-sent events) on both APIs.
+- **Thinking**: `reasoning_effort` `none` / `low` / `medium` / `high` (OpenAI), `thinking` (Anthropic);
+  `reasoning_budget_tokens` caps it.
+- If the model is unloaded (`--lazy`, `--idle-unload`), the first request loads it and waits.
+
+```bash
+curl http://127.0.0.1:7232/v1/chat/completions -H "Content-Type: application/json" -d '{
+  "model": "strata", "messages": [{"role": "user", "content": "Hello"}], "reasoning_effort": "none"}'
+
+curl http://127.0.0.1:7232/v1/messages -H "Content-Type: application/json" -H "anthropic-version: 2023-06-01" -d '{
+  "model": "strata", "max_tokens": 512, "messages": [{"role": "user", "content": "Hello"}]}'
+
+curl http://127.0.0.1:7232/v1/messages/count_tokens -H "Content-Type: application/json" -d '{
+  "model": "strata", "messages": [{"role": "user", "content": "How many tokens is this?"}]}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:7232/v1", api_key="none")   # or your key
+r = client.chat.completions.create(model="strata", messages=[{"role": "user", "content": "Hello"}])
+print(r.choices[0].message.content)
+for chunk in client.chat.completions.create(model="strata", stream=True,
+                                            messages=[{"role": "user", "content": "Count to five"}]):
+    print(chunk.choices[0].delta.content or "", end="")
+r = client.responses.create(model="strata", input="Hello")              # the Responses API
+print(r.output_text)
+```
+
+```python
+import anthropic
+client = anthropic.Anthropic(base_url="http://127.0.0.1:7232", api_key="none")
+m = client.messages.create(model="strata", max_tokens=512, messages=[{"role": "user", "content": "Hello"}])
+print(m.content[-1].text)
+with client.messages.stream(model="strata", max_tokens=512, messages=[{"role": "user", "content": "Hi"}]) as s:
+    for text in s.text_stream:
+        print(text, end="")
+```
+
+**Claude Code**: `ANTHROPIC_BASE_URL=http://127.0.0.1:7232` (PowerShell: `$env:ANTHROPIC_BASE_URL =
+"http://127.0.0.1:7232"`), and `ANTHROPIC_API_KEY` set to the server's key if it has one, then start `claude`.
+
+## Models: the folder, the status, the choice
+
+The first time, the Loader asks for the **models folder** - where your GGUF files are. It suggests the folders it
+finds (LM Studio's `~/.lmstudio/models` and `~/.cache/lm-studio/models`, the Hugging Face cache, `HF_HOME` /
+`HF_HUB_CACHE`) and checks that the folder exists and can be read. The folder is scanned recursively; only GGUF
+headers are read (never the weights), and the result is cached. Split models count as one. Each model gets a status:
+
+- **Ready** (*Pronto*): a pack for it exists (`packs/<name>` with the tokenizer) and an MTP runtime.
+- **To prepare** (*Da preparare*): Qwen3.8-Flash-Next's architecture and geometry, and expert formats the engine's
+  GPU kernels support. **Prepare** runs the documented steps in the background with a log (`tools/iq_pack.py`, the
+  MTP runtime); it first checks the disk space and that less than 75% of the commit limit is in use.
+- **Not compatible**, with the reason (another architecture or geometry, expert formats without GPU kernels, missing
+  shards, a truncated file). Image projectors (`mmproj`) and MTP draft GGUFs are attached to the model in their folder.
+
+**Which model the server serves**: `--model` > the model of the profile named with `--config` > the **default
+server model** (*Use as the default server model* in the Loader) > the base run config's model > the script stops and
+says how to choose one.
+
+## Load settings, one by one
+
+Each is a field of the Loader and of a load profile; the plan next to them says what it costs before anything loads.
+
+| Setting | What it is | Guidance |
+|---|---|---|
+| **Model** | The GGUF (shard 1) the server serves. | Another model restarts the server (its tokenizer is read at the start). |
+| **KV cache format** (`--kv`) | fp16 / int8 / k8v4 / q4_0: bytes per token of the attention cache (24 / 12.9 / 9.8 / 6.9 KB). | **q4_0**: the most experts stay in VRAM; slightly less precise on very long documents. |
+| **Maximum context** (`--max-context`) | Tokens a conversation can hold, up to 262,144 (the trained context). | The longest that fits; each token costs KV memory. |
+| **Where the KV lives** (`--kv-resident`) | 0 = all in VRAM; else that many cells in VRAM, the rest streamed from pinned RAM. | All in VRAM unless VRAM is the limit and RAM is plenty. |
+| **Prompt reading** (`--prefill`) | auto (up to 8,192-token chunks), auto:16384 / auto:32768, a fixed chunk, or off. | **auto**: bigger chunks read faster and borrow expert slots while they run. |
+| **MTP** (`--mtp`) | The draft layer that proposes tokens checked in one pass. | On when the model has an MTP runtime. |
+| **Verify window** (`--spec`, 1-8) | Tokens proposed per check. | **4** (measured best here); the wizard can measure 3, 4 and 6. |
+| **Draft confidence** (`--spec-min-p`, 0-1) | How sure the draft must be to extend the window. | **0.5**. |
+| **Experts in VRAM** (`--expert-cache`) | auto (all the VRAM left), a fixed size, or none. | **auto**: the main lever on speed. |
+| **VRAM to leave free** (`--vram-reserve-mib`, `--vram-libera GB`) | What the engine leaves for the desktop, other programs and the driver. | Less: more experts, faster; more: safer for other programs, and less Windows commit. The wizard proposes it from what drives the monitors. |
+| **N-gram table in RAM** (`--ple-ram`) | off (read from the SSD), auto (what the RAM can spare), full, or a size. | **auto** (keeps 15% of the RAM free; with a larger share chosen in the wizard a fixed size that keeps it). |
+| **CPU pool workers** (`--pool-workers`) | Threads that compute the experts missing from VRAM; 0 = one per physical core but the host's. | On a hybrid CPU: the P-cores less one plus half the E-cores (15 on a 14900K). |
+| **Parallel requests** | Requests decoded together; each slot needs its own KV cache. | 1 for a single user. |
+| **Conversation cache** | RAM that keeps recent conversations for a quick resume. | 0 unless several clients alternate. |
+| **Images** (`vision`, `mmproj`) | The image encoder and its projector. | Needs `strata-vision.exe` built; a restart starts it. |
+| **Port** | Where the server listens. | Used from the next start. |
+| **RAM / commit to leave free** | The share kept for other programs (a per-user setting, 15% by default, 10-50%). | Set in the wizard; the page file never grows whatever the share. |
+
+## Chat (inference) settings, one by one
+
+The Chat drawer (the gear next to the message box). They start from the model's recommended sampling (its GGUF's
+`general.sampling.*`; OrcaRouter IQ3_XXS: temperature 1.0, top-p 0.95, top-k 20); only when a model declares nothing,
+Qwen's generic 0.6 / 0.95 / 20 (the drawer says so). *Model defaults* goes back to them.
+
+| Setting | What it does | Guidance |
+|---|---|---|
+| **Thinking** | `reasoning_effort` none / low / medium / high. | high for hard questions; none for quick answers. |
+| **Reasoning budget** | The most tokens the thinking may use (empty or 0 = no limit). | Caps long thinking. |
+| **Temperature** | Randomness; 0 = always the most likely word (repeatable). | The model's value; lower for exact tasks. |
+| **Top-p / Top-k / Min-p** | Which candidate words are kept (probability mass / count up to 64 / relative floor). | The model's values. |
+| **Repeat / presence / frequency penalty** | Push away from repeating words. | 1.0 / 0 / 0 (off) unless the model loops. |
+| **Seed** | A fixed seed repeats the same answer. | Empty = random. |
+| **Stop strings** | Up to 4, one per line. | |
+| **Max tokens** | The longest answer (empty = until done). | |
+| **System prompt** | Instructions read before the conversation. | |
+| **Answer format** | Text, JSON object, or a JSON schema: the answer is validated and regenerated on failure (up to 2 times, `structured_retries`). | |
+| **When the context is full** | *Stop at the limit*, *Rolling window* (drops the oldest turns, keeps the system prompt, the first message and the recent turns), *Compact* (at the threshold the model summarizes the middle once). | Rolling for chats, Compact for long work. |
+| **Compact at / recent messages kept / tokens kept for the answer** | The compaction threshold (50-95%), the turns kept verbatim (1-64), the room for the reply. | 80% / 4 / 4,096. |
+| **Show thinking**, **MCP tools**, **Experimental speed projection** | Display, the MCP servers' tools, the engine's control vector. | |
+| **Use for other apps too** | Shares these values with API clients that do not set their own (`POST /settings`). | |
+
+**Presets** save a set of these on the PC (shared by the app and every browser). **Which settings a page uses**: each
+page (a browser, the app) remembers, in its own storage, whether it follows **the default** (the *Machine Default*
+preset when it exists, else the model's values - followed when it changes), **a saved preset** (back to the default
+if it was deleted) or **values edited here**; the drawer shows which. *Make default* chooses another default preset.
+
+## Valori sicuri, the wizard and Machine Default
+
+**Valori sicuri** (*safe values*) is the built-in load profile computed from this PC now and the chosen model, with
+the values measured best on the PC the Loader was written on: 4-bit KV all in VRAM; `--prefill auto`; MTP with a
+4-token window and `--spec-min-p 0.5`; `--ple-ram auto`; `--expert-cache auto`; a VRAM reserve sized to the card
+(about 3/16, 1-6 GiB); the longest context of 262,144 / 131,072 / 65,536 / 32,768 / 16,384 / 8,192 tokens whose plan
+keeps the chosen share of the RAM and of the commit limit free with at least 1 GiB of experts on the GPU; the hybrid
+CPU's pool. *Why these values* lists each reason. Measured on an i9-14900K, RTX 5090 32 GB, 128 GB with OrcaRouter
+IQ3_XXS (2026-10-12): 188 tok/s without reasoning, 128 tok/s on a long reasoning answer, 98.2-98.4% of the experts
+found in VRAM, ~61% of the drafts accepted, 892 tok/s prompt reading with 512-token chunks.
+
+**The configuration wizard** (*Configuration wizard* in the Loader's Load card; the app proposes it on its first start
+while no Machine Default exists; `python -m serve.loader_cli wizard` without a page) finds the settings for **this**
+PC, because the app runs on very different machines:
+
+1. **This PC.** RAM, the commit limit and how much is in use, the page file (which must never grow), the CPU's cores,
+   the GPU (a non-Blackwell card is noted: the measured speeds come from an RTX 5090), and **which card drives the
+   monitors** - Windows' display outputs (the primary monitor's adapter, the outputs attached to the desktop) and
+   NVML's display-active flag. The detection is shown and must be confirmed: *the main monitor*, *only a secondary
+   monitor* (also one that is off, which NVML still reports) or *no monitor* on the compute GPU. Many PCs drive the
+   monitor from the processor's graphics (an Intel UHD 770 here), so the big card needs almost no VRAM for it.
+2. **What to leave to other programs.** The RAM / commit share (15% proposed, 10-50%) and the VRAM to leave free:
+   **0.5 GiB, plus ~1.5 GiB when the card drives the main monitor or ~0.4 GiB when it drives only a secondary one**.
+   What other programs hold on the card now is shown but not added: the experts take only the VRAM free at the load.
+3. **The model** chosen in the Loader, with the sampling its GGUF recommends.
+4. **The computed settings**: *Valori sicuri* with these answers, each with its reason, the plan and the speed.
+5. **Measure** (optional, 5-10 minutes, only below 75% of the commit limit in use and with the model the server
+   runs): loads the settings with a verify window of **3, 4 and 6 tokens** (the engine takes `--spec` only at its
+   start: one reload each), checks the memory really left free against the share (one context step shorter when it
+   is under it, at most twice), calibrates each, keeps the **fastest by the measured decode** (a tie goes to the
+   shorter window) and loads it. The table shows each candidate and the commit the engine really charges next to the
+   plan's.
+6. **Save as Machine Default**: the load profile and the Chat preset *Machine Default*, made the defaults.
+
+*Ripristina Machine Default* (*Restore Machine Default*) is in the Loader next to *Restore safe values*, and in the
+Chat drawer next to *Model defaults*. *Valori sicuri* stays as the computed fallback.
+
+**Which load profile is the default** (the scripts without `--config`, the app): one chosen by hand with *Make
+default* while it exists, else Machine Default once the wizard saved it, else Valori sicuri; saving in the wizard makes
+Machine Default the default.
+
+```powershell
+.venv\Scripts\python.exe -m serve.loader_cli wizard --dry                       # what it would save
+.venv\Scripts\python.exe -m serve.loader_cli wizard --display none --free-share 15 --vram-libera 1
+```
+
+`wizard` options: `--display auto|primary|secondary|none`, `--free-share` (15 or 0.15), `--vram-libera GB`, `--model`,
+`--port`, `--dry`, `--force` (save even when it does not fit now), `--lang`. Exit 0 saved, 2 does not fit (nothing
+saved), 3 invalid values or no model.
+
+## Calibration
+
+*Calibrate* (Loader, with the model loaded; also after the first load of a model, and in the wizard's measurement)
+sends three requests through the server's own API: a 512-token answer without reasoning, an answer with reasoning,
+and an ~8K-token prompt. It records the decode speed with and without reasoning, the prompt-reading speed, the share
+of experts found in VRAM and the drafts' acceptance, per model and per settings (a fingerprint), in
+`calibration.json`. The Loader's speed prediction starts from it: *calibrated* when the settings are the measured
+ones, *estimate* from another calibration of the model, *rough estimate* from the seed measurements. The plan also
+keeps the engine's host overhead measured with the model loaded, so later plans made while it is unloaded match the
+real commit.
+
+## Language
+
+English or Italian everywhere - the app, the scripts, `loader_cli`, the web page and the wizard: `--lang it|en`
+(scripts, app, `loader_cli`) or `STRATA_LANG`, else the per-user setting chosen in *About > Settings > Language*
+(shared by the app, the scripts and every page), else **English**. The OS language is never used.
 
 ## Where your settings live
 
 Per user, in `%APPDATA%\StrataPannello` on Windows (`~/.local/share/strata` on Linux, `$XDG_DATA_HOME/strata`;
 `~/Library/Application Support/Strata` on macOS; `STRATA_LOADER_DATA` overrides it):
 
-- `profiles.json` - the load profiles and the default one ("Machine Default" after the wizard);
+- `profiles.json` - the load profiles and the default one;
 - `presets.json` - the Chat presets and the default one;
-- `settings.json` - the models folder, the default server model, the RAM / commit share to keep free, what the wizard
-  found;
+- `settings.json` - the models folder, the default server model, the RAM / commit share, the language, what the
+  wizard found, the measured host overhead;
 - `calibration.json`, `models.json`, `models-cache.json` - calibrations, prepared models, the scan cache;
-- `app-state.json` - Strata GUI's state (the model used last time, the hints shown). Earlier versions kept it in
-  `%LOCALAPPDATA%\Strata`; it is copied over once.
+- `app-state.json` - Strata GUI's state (earlier versions kept it in `%LOCALAPPDATA%\Strata`; copied once).
 
-The app's WebView2 cache stays in `%LOCALAPPDATA%\Strata\WebView2`. The Chat's current values are kept by each page
-(browser or app) in its own storage. Files left by earlier versions in `data\loader` are copied once. Run configs
-(`strata-*.json`) hold paths of your PC and are git-ignored.
+The app's WebView2 cache stays in `%LOCALAPPDATA%\Strata\WebView2`. The Chat's current values are kept by each page in
+its own storage. Run configs (`strata-*.json`) hold paths of your PC and are git-ignored.
 
-## Tests on other PCs
+**Tests on other PCs**: `STRATA_FAKE_SYSTEM`, `STRATA_FAKE_GPU`, `STRATA_FAKE_CPU`, `STRATA_FAKE_DISPLAYS` (JSON, read
+only with `STRATA_FAKE_OK=1`; see `serve/hardware.py`) make the Loader, the wizard and the scripts read another PC;
+`STRATA_ENGINE=mock` makes the scripts start the mock engine.
 
-`STRATA_FAKE_SYSTEM`, `STRATA_FAKE_GPU`, `STRATA_FAKE_CPU` and `STRATA_FAKE_DISPLAYS` (JSON, read only with
-`STRATA_FAKE_OK=1`; see `serve/hardware.py`) make the Loader, the wizard and the scripts read another PC;
-`STRATA_ENGINE=mock` makes the scripts start the mock engine. `serve/test_wizard.py` runs the wizard on a monitor
-on the compute GPU, a separate iGPU (with a secondary monitor on the GPU, on and off), a 16 GB card, 32 and 64 GB of
-RAM, a non-Blackwell GPU and no NVML; `serve/test_defaults.py` covers the models' sampling and the default rules.
+## Changes in this round
+
+- **Strata GUI**: the display name, the app `StrataGUI.exe` (was StrataPannello.exe) and a new icon; the engine,
+  the server and the data folder keep their names.
+- **The app is the main interface**: the scripts open it by default; it starts the server without the model and
+  shows the web Loader, so every browser setting is in the app; the old start dialog is only a fallback.
+- **Unified options** (`-gui` / `-browser` / `-server`, `--config`, `--model`, `--port`, `--vram-libera`, `-prova`),
+  the same as Basalt's; `-server` no longer keeps an agent's pipe open; the question before replacing a running
+  server, with `-riusa` / `-riavvia`.
+- **Real defaults**: the Chat starts from the model's own sampling; the load defaults are the measured ones.
+- **The configuration wizard and Machine Default**, with monitor detection, the RAM / commit share as a setting,
+  an optional measurement, and restore buttons.
+- **Default precedence**: load profile chosen by hand > Machine Default > Valori sicuri; Chat: per page, the default
+  (Machine Default > the model's values), a preset, or edited values.
+- **Data**: everything per user in `%APPDATA%\StrataPannello`, including the app's state.
+- **English and Italian** across the project, English by default.
