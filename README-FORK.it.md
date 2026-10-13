@@ -177,13 +177,12 @@ Avvia un server (`-server` senza interfaccia, oppure tieni aperta l'app o il bro
 
 | API | Endpoint |
 |---|---|
-| OpenAI | `POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models` |
+| OpenAI | `POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`, `GET /v1/models/{id}` |
 | Anthropic | `POST /v1/messages`, `POST /v1/messages/count_tokens` |
 | Server | `GET /health`, `GET /v1/status`, `GET /props` (con `model_defaults`, il campionamento consigliato dal modello), `POST /load`, `POST /unload` |
 
-- **Nome del modello**: un modello per server; qualunque nome in `model` è accettato. `GET /v1/models` elenca il nome
-  servito (il `model_name` della configurazione, per esempio `orcarouter-qwen3.8-flash-next-uncensored-iq3_xxs`) e gli
-  alias.
+- **Nome del modello**: gira un modello alla volta; qualunque nome in `model` è accettato, tranne l'id di un altro
+  modello che `GET /v1/models` elenca come non caricato (vedi *L'elenco dei modelli* sotto).
 - **Chiave API**: nessuna di norma. Con `--api-key`, `STRATA_API_KEY` o `"api_key"` nella configurazione, ogni
   richiesta `/v1/*` vuole `Authorization: Bearer <chiave>` o `x-api-key: <chiave>` (gli SDK ne mandano una); la pagina
   web la chiede in *Info > Impostazioni*.
@@ -191,6 +190,58 @@ Avvia un server (`-server` senza interfaccia, oppure tieni aperta l'app o il bro
 - **Ragionamento**: `reasoning_effort` `none` / `low` / `medium` / `high` (OpenAI), `thinking` (Anthropic);
   `reasoning_budget_tokens` lo limita.
 - Se il modello è scaricato (`--lazy`, `--idle-unload`), la prima richiesta lo carica e aspetta.
+
+**L'elenco dei modelli.** `GET /v1/models` elenca per primo il modello servito (il `model_name` della configurazione,
+per esempio `orcarouter-qwen3.8-flash-next-uncensored-iq3_xxs`, con `"status": {"value": "loaded"}`, o `"unloaded"`
+mentre si carica alla prima richiesta) e i suoi alias, poi ogni modello della cartella dei modelli che il Loader mostra
+come **pronto** (pack e bozza MTP preparati; uno ancora da preparare, o che Strata non può eseguire, non è elencato),
+ciascuno con `"status": {"value": "unloaded"}`. L'id di un modello così è il suo nome breve, quello che accettano il
+Loader e `Avvia-Strata.ps1 --model` (con un breve hash in coda quando due file hanno lo stesso nome). Ogni voce ha
+`created` (la data del file), `owned_by`, `display_name`, la lunghezza del contesto quando l'intestazione la dice
+(`context_length`; per il modello servito `meta.n_ctx` è il contesto con cui gira, per un altro `meta.n_ctx_train` il
+più lungo con cui è stato addestrato), `architecture.input_modalities` (`image` quando la sua cartella ha un proiettore
+visivo) e, solo su un server in ascolto su 127.0.0.1, il `path` del file. La cartella si legge dalle intestazioni GGUF,
+su un thread, al massimo ogni 30 secondi: né l'elenco né una richiesta di chat aspettano il disco; funziona anche con
+`--lazy`. Una richiesta che nomina un modello che l'elenco dà come non caricato (per id, nome del file o percorso)
+riceve un 404 che dice come caricarlo, invece della risposta del modello caricato: OpenAI
+`{"error": {"code": "model_not_found", ...}}`, Anthropic `{"type": "error", "error": {"type": "not_found_error", ...}}`.
+I nomi generici (`strata`, `default`, `x`, nessuno) sono serviti come prima.
+
+```bash
+# forma OpenAI
+curl http://127.0.0.1:7232/v1/models
+# {"object": "list", "data": [
+#   {"id": "orcarouter-iq3_xxs", "object": "model", "created": 1791900000, "owned_by": "strata",
+#    "display_name": "orcarouter-iq3_xxs", "status": {"value": "loaded"}, "meta": {"n_ctx": 262144},
+#    "context_length": 262144, "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+#    "path": "C:/models/OrcaRouter-IQ3_XXS-00001-of-00002.gguf"},
+#   {"id": "qwen3.8-flash-next-iq4_nl", "object": "model", "created": 1791900000, "owned_by": "strata",
+#    "display_name": "Qwen3.8-Flash-Next-IQ4_NL", "status": {"value": "unloaded"}, "context_length": 262144,
+#    "meta": {"n_ctx_train": 262144}, "quant": "IQ4_NL", "path": "C:/models/Qwen3.8-Flash-Next-IQ4_NL.gguf", ...}]}
+
+# forma Anthropic: con l'header anthropic-version (o x-api-key senza Authorization)
+curl http://127.0.0.1:7232/v1/models -H "anthropic-version: 2023-06-01"
+# {"data": [{"type": "model", "id": "orcarouter-iq3_xxs", "display_name": "orcarouter-iq3_xxs",
+#            "created_at": "2026-10-13T15:20:00Z"},
+#           {"type": "model", "id": "qwen3.8-flash-next-iq4_nl", "display_name": "Qwen3.8-Flash-Next-IQ4_NL",
+#            "created_at": "2026-10-13T15:20:00Z"}],
+#  "has_more": false, "first_id": "orcarouter-iq3_xxs", "last_id": "qwen3.8-flash-next-iq4_nl"}
+
+# un modello, nelle due forme; altrimenti 404 model_not_found / not_found_error
+curl http://127.0.0.1:7232/v1/models/qwen3.8-flash-next-iq4_nl
+curl http://127.0.0.1:7232/v1/models/qwen3.8-flash-next-iq4_nl -H "anthropic-version: 2023-06-01"
+
+# una chat che nomina il modello non caricato
+curl http://127.0.0.1:7232/v1/chat/completions -H "Content-Type: application/json" \
+  -d '{"model": "qwen3.8-flash-next-iq4_nl", "messages": [{"role": "user", "content": "Ciao"}]}'
+# 404 {"error": {"message": "The model 'qwen3.8-flash-next-iq4_nl' (C:/models/...) is not loaded (this server is
+#   serving 'orcarouter-iq3_xxs'). Load it in the web page's Loader (choose it in the model list, then Load; Strata
+#   loads it when it starts again), or start Strata with it: .\Avvia-Strata.ps1 --model qwen3.8-flash-next-iq4_nl",
+#   "type": "invalid_request_error", "param": "model", "code": "model_not_found"}}
+```
+
+TODO (possibile in futuro: caricare su richiesta): Strata non cambia modello da solo quando una richiesta ne nomina un
+altro dell'elenco; dice solo come caricarlo. Caricare il modello chiesto alla richiesta resta per dopo.
 
 ```bash
 curl http://127.0.0.1:7232/v1/chat/completions -H "Content-Type: application/json" -d '{

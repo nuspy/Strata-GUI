@@ -49,7 +49,7 @@ from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Iterator, Protocol
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 7232                    # the strata engine's port when neither --port nor the config's "port" gives one
@@ -60,6 +60,7 @@ from serve.frontend import (THINK_END, ChatTemplate, Event, OutputParser, anthro
                             tool_choice_of, unmark_think_literals)
 from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
 from serve import runconfig  # noqa: E402
+from serve import model_list  # noqa: E402
 from serve import logit_bias as bias_api  # noqa: E402
 from serve.winjob import contain  # noqa: E402
 from serve.structured import StructuredOutputError, prepare_format, validated_json  # noqa: E402
@@ -5022,19 +5023,20 @@ def make_handler(svc: Service):
                     s.pop(k, None)
                 self._json(200, s)
             elif path in ("/v1/models", "/models"):
+                if self._authorized():                       # the served model and the folder's others (model_list)
+                    local = model_list.is_loopback(self.server.server_address[0])
+                    self._json(200, model_list.anthropic_list(svc, local) if model_list.wants_anthropic(self.headers)
+                               else model_list.openai_list(svc, local))
+            elif path.startswith(("/v1/models/", "/models/")):
                 if self._authorized():
-                    loaded = svc.loaded()
-                    model = {"id": svc.model, "object": "model", "status": {"value": "loaded"},
-                             "meta": {"n_ctx": svc.reported_ctx()},
-                             "architecture": {"input_modalities": ["text", "image"] if svc.vision is not None else ["text"],
-                                              "output_modalities": ["text"]}}
-                    if not loaded and (svc.idle_unload_s or getattr(svc.engine, "unloaded", False)):
-                        model["status"] = {"value": "unloaded"}   # like llama-server's router: listed, loads on use
-                        loaded = True
-                    if svc.aliases:                       # #297: the aliases, and each one listed under its own id
-                        model["aliases"] = list(svc.aliases)
-                    data = [model, *({**model, "id": x, "alias_of": svc.model} for x in svc.aliases)]
-                    self._json(200, {"object": "list", "data": data if loaded else []})
+                    local = model_list.is_loopback(self.server.server_address[0])
+                    anthropic = model_list.wants_anthropic(self.headers)
+                    model_id = unquote(path.split("/models/", 1)[1])
+                    m = model_list.find(svc, model_id, local)
+                    if m is None:
+                        self._json(404, model_list.not_found(model_id, anthropic))
+                    else:
+                        self._json(200, model_list.anthropic_one(m) if anthropic else m)
             elif path == "/props":
                 if self._authorized():
                     self._props()
@@ -5153,6 +5155,13 @@ def make_handler(svc: Service):
                     return
                 if path in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
                     self.record = svc.begin_request(path, req)
+                    # a listed model that is not loaded: say so instead of answering with the loaded one
+                    refused = model_list.refusal(svc, req.get("model"),
+                                                 model_list.is_loopback(self.server.server_address[0]))
+                    if refused:
+                        self._json(404, model_list.refused_body(
+                            refused, "anthropic" if path == "/v1/messages" else "openai"))
+                        return
                 if path == "/v1/responses":
                     self._responses(req)
                 elif path.startswith("/slots/"):
@@ -6592,6 +6601,14 @@ def main() -> int:
               f"chat: {', '.join(hub.servers)}", flush=True)
         hub.start()
         atexit.register(hub.close)                      # the servers Strata started end with it
+    try:                                                # the run config's model file: the served one in /v1/models
+        from serve import loader as _loader
+        svc.served_model_path = _loader.native_model(cfg) or None
+    except Exception:  # noqa: BLE001 - only the model list's matching of the served file
+        svc.served_model_path = None
+    # GET /v1/models lists the models folder's other models too (serve/model_list.py); the first scan starts now
+    svc.model_catalog = model_list.Catalog(lambda: model_list.folder_models(svc.served_model_path))
+    svc.model_catalog.items()
     httpd = serve(svc, host=a.host, port=a.port)
     svc.start_idle_unload()
     here = "127.0.0.1" if a.host in ("0.0.0.0", "", "::") else a.host

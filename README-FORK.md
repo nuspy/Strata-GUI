@@ -174,12 +174,12 @@ Start a server (`-server` for a headless one, or keep the app or the browser ope
 
 | API | Endpoints |
 |---|---|
-| OpenAI | `POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models` |
+| OpenAI | `POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`, `GET /v1/models/{id}` |
 | Anthropic | `POST /v1/messages`, `POST /v1/messages/count_tokens` |
 | Server | `GET /health`, `GET /v1/status`, `GET /props` (with `model_defaults`, the sampling the model recommends), `POST /load`, `POST /unload` |
 
-- **Model name**: one model per server; any `model` name is accepted. `GET /v1/models` lists the served name (the run
-  config's `model_name`, for example `orcarouter-qwen3.8-flash-next-uncensored-iq3_xxs`) and its aliases.
+- **Model name**: one model runs at a time; any `model` name is accepted, except the id of another model that
+  `GET /v1/models` lists as unloaded (see *The model list* below).
 - **API key**: none by default. With `--api-key`, `STRATA_API_KEY` or `"api_key"` in the run config, every `/v1/*`
   request needs `Authorization: Bearer <key>` or `x-api-key: <key>` (both SDKs send one of them); the web page asks
   for it under *About > Settings*.
@@ -187,6 +187,58 @@ Start a server (`-server` for a headless one, or keep the app or the browser ope
 - **Thinking**: `reasoning_effort` `none` / `low` / `medium` / `high` (OpenAI), `thinking` (Anthropic);
   `reasoning_budget_tokens` caps it.
 - If the model is unloaded (`--lazy`, `--idle-unload`), the first request loads it and waits.
+
+**The model list.** `GET /v1/models` lists the served model first (the run config's `model_name`, for example
+`orcarouter-qwen3.8-flash-next-uncensored-iq3_xxs`, `"status": {"value": "loaded"}`, or `"unloaded"` while it loads on
+the first request) and its aliases, then every model of the models folder that the Loader shows as **ready** (pack and
+MTP draft prepared; one still to prepare, or one Strata cannot run, is not listed), each with
+`"status": {"value": "unloaded"}`. The id of such a model is its short name, the one the Loader and
+`Avvia-Strata.ps1 --model` accept (with a short hash after it when two files have the same name). Each entry has
+`created` (the file's date), `owned_by`, `display_name`, the context length when the header says it
+(`context_length`; the served model's `meta.n_ctx` is the context it runs with, another model's `meta.n_ctx_train`
+the longest it was trained for), `architecture.input_modalities` (`image` when its folder has a vision projector)
+and, only on a server bound to 127.0.0.1, the file's `path`. The folder is scanned from the GGUF headers on a thread, at
+most every 30 seconds, so neither the list nor a chat request waits for the disk; it works with `--lazy` too. A
+request that names a model the list shows as unloaded (by its id, file name or path) gets a 404 that says how to load
+it, instead of an answer from the loaded model: OpenAI `{"error": {"code": "model_not_found", ...}}`, Anthropic
+`{"type": "error", "error": {"type": "not_found_error", ...}}`. Generic names (`strata`, `default`, `x`, none) are
+served as before.
+
+```bash
+# OpenAI shape
+curl http://127.0.0.1:7232/v1/models
+# {"object": "list", "data": [
+#   {"id": "orcarouter-iq3_xxs", "object": "model", "created": 1791900000, "owned_by": "strata",
+#    "display_name": "orcarouter-iq3_xxs", "status": {"value": "loaded"}, "meta": {"n_ctx": 262144},
+#    "context_length": 262144, "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+#    "path": "C:/models/OrcaRouter-IQ3_XXS-00001-of-00002.gguf"},
+#   {"id": "qwen3.8-flash-next-iq4_nl", "object": "model", "created": 1791900000, "owned_by": "strata",
+#    "display_name": "Qwen3.8-Flash-Next-IQ4_NL", "status": {"value": "unloaded"}, "context_length": 262144,
+#    "meta": {"n_ctx_train": 262144}, "quant": "IQ4_NL", "path": "C:/models/Qwen3.8-Flash-Next-IQ4_NL.gguf", ...}]}
+
+# Anthropic shape: with an anthropic-version header (or x-api-key without Authorization)
+curl http://127.0.0.1:7232/v1/models -H "anthropic-version: 2023-06-01"
+# {"data": [{"type": "model", "id": "orcarouter-iq3_xxs", "display_name": "orcarouter-iq3_xxs",
+#            "created_at": "2026-10-13T15:20:00Z"},
+#           {"type": "model", "id": "qwen3.8-flash-next-iq4_nl", "display_name": "Qwen3.8-Flash-Next-IQ4_NL",
+#            "created_at": "2026-10-13T15:20:00Z"}],
+#  "has_more": false, "first_id": "orcarouter-iq3_xxs", "last_id": "qwen3.8-flash-next-iq4_nl"}
+
+# one model, in either shape; 404 model_not_found / not_found_error otherwise
+curl http://127.0.0.1:7232/v1/models/qwen3.8-flash-next-iq4_nl
+curl http://127.0.0.1:7232/v1/models/qwen3.8-flash-next-iq4_nl -H "anthropic-version: 2023-06-01"
+
+# a chat that names the unloaded model
+curl http://127.0.0.1:7232/v1/chat/completions -H "Content-Type: application/json" \
+  -d '{"model": "qwen3.8-flash-next-iq4_nl", "messages": [{"role": "user", "content": "Hello"}]}'
+# 404 {"error": {"message": "The model 'qwen3.8-flash-next-iq4_nl' (C:/models/...) is not loaded (this server is
+#   serving 'orcarouter-iq3_xxs'). Load it in the web page's Loader (choose it in the model list, then Load; Strata
+#   loads it when it starts again), or start Strata with it: .\Avvia-Strata.ps1 --model qwen3.8-flash-next-iq4_nl",
+#   "type": "invalid_request_error", "param": "model", "code": "model_not_found"}}
+```
+
+TODO (possible future: load on request): Strata does not switch models by itself when a request names another listed
+model; it only says how to load it. Loading the asked model on request is left for later.
 
 ```bash
 curl http://127.0.0.1:7232/v1/chat/completions -H "Content-Type: application/json" -d '{

@@ -142,25 +142,36 @@ def model_brief(rec: dict | None) -> dict | None:
                                     "publisher", "sampling")}
 
 
-def predict(svc, cfg: dict, form: dict) -> dict:
+def own_profile(svc, cfg: dict) -> dict:
+    """The plan figures of the run config's own model (the engine's log, the host part measured)."""
+    return with_measured_host(L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
+                                              getattr(svc.engine, "info", None)), svc.model)
+
+
+def _plan_of(svc, cfg: dict, form: dict, snap: dict | None = None):
+    """(values, model record or None, figures, snapshot, plan, fingerprint, calibration, speed) of a form, against
+    `snap` (else this PC now): with the model loaded the snapshot holds what the running engine gives back first."""
     v = L.validate(form)
     rec = model_of(cfg, v)
-    prof = with_measured_host(L.model_profile(getattr(svc.engine, "log_path", None) or cfg.get("log"),
-                                              getattr(svc.engine, "info", None)), svc.model)
+    prof = own_profile(svc, cfg)
     if rec is not None:                                  # another model: its own arena, slots, PLE rows, dense weights
         prof = M.model_profile(rec)
         if rec.get("mtp"):
             v = {**v, "mtp_path": rec["mtp"]}
-    snap = snapshot(svc, cfg, prof)
+    snap = snapshot(svc, cfg, prof) if snap is None else snap
     p = L.plan(v, prof, snap)
-    p["warnings"] += L.reserve_warnings(v, snap.get("gpu_processes"))
     if rec is None:
         fp, cal = _calibration(svc, v)
     else:
         version = (getattr(svc.engine, "info", {}) or {}).get("version")
         fp = L.fingerprint(rec["slug"], v, version)
         cal = L.best_calibration(L.load_calibrations(), rec["slug"], fp)
-    speed = L.predict_speed(v, p, prof, cal, fp)
+    return v, rec, prof, snap, p, fp, cal, L.predict_speed(v, p, prof, cal, fp)
+
+
+def predict(svc, cfg: dict, form: dict) -> dict:
+    v, rec, prof, snap, p, fp, cal, speed = _plan_of(svc, cfg, form)
+    p["warnings"] += L.reserve_warnings(v, snap.get("gpu_processes"))
     if rec is not None and cal is None:
         speed["confidence"] = "low"
         speed["notes"].insert(0, L.msg("another model: the speed is scaled from OrcaRouter IQ3_XXS's measurements by "
@@ -305,6 +316,8 @@ def models_post(svc, req: dict) -> tuple[int, dict]:
     """POST /loader/models: set_dir (path) | rescan | prepare (id) | cancel."""
     action = req.get("action")
     cfg = _cfg(svc)
+    if action in ("set_dir", "rescan", "set_default_model") and getattr(svc, "model_catalog", None) is not None:
+        svc.model_catalog.invalidate()                 # GET /v1/models scans the folder again
     if action == "set_dir":
         p, err = M.set_models_dir(req.get("path"))
         if err:
@@ -485,7 +498,32 @@ def profiles(svc, req: dict | None = None) -> tuple[int, dict]:
         return 400, e.body()
     except OSError as e:
         return 500, {"error": {"type": "server_error", "message": f"the profiles cannot be written: {e}"}}
-    return 200, {"items": [safe, *items], "default": L.default_id(), "file": str(L.store_path("profiles"))}
+    return 200, {"items": live_summaries(svc, cfg, [safe, *items]), "default": L.default_id(),
+                 "file": str(L.store_path("profiles"))}
+
+
+def live_summaries(svc, cfg: dict | None, items: list[dict]) -> list[dict]:
+    """The profiles with each summary (VRAM, speed, fits) planned now, as the Loader plans that load: with the model
+    loaded, the running engine's VRAM, RAM and commit count as given back (the snapshot's engine holds), not as used
+    by other programs.  One snapshot for all; the saved summary stays for a form that no longer validates."""
+    if not cfg:
+        return items
+    try:
+        snap = snapshot(svc, cfg, own_profile(svc, cfg))
+    except Exception:  # noqa: BLE001 - a PC that cannot be read: the saved summaries
+        return items
+    out = []
+    for it in items:
+        data = it.get("data") if isinstance(it.get("data"), dict) else {}
+        try:
+            _, _, _, _, p, _, _, speed = _plan_of(svc, cfg, data.get("form") or {}, snap)
+        except (L.LoaderError, OSError, ValueError, KeyError, TypeError):
+            out.append(it)
+            continue
+        live = {"vram_gib": round((p["vram"]["needed_mib"] or 0) / 1024, 1), "decode": speed.get("decode"),
+                "fits": p["fits"]}
+        out.append({**it, "data": {**data, "summary": {**(data.get("summary") or {}), **live}}})
+    return out
 
 
 def presets(req: dict | None = None) -> tuple[int, dict]:
