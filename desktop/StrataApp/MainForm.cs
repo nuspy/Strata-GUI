@@ -34,7 +34,7 @@ internal sealed class MainForm : Form
         MinimumSize = new Size(420, 520);
         KeyPreview = true;
         var inner = new Panel { Dock = DockStyle.Fill, Padding = new Padding(40, 36, 40, 32), BackColor = loading.BackColor };
-        var cancel = new Button { Text = "Annulla e chiudi", Dock = DockStyle.Bottom, Height = 44, FlatStyle = FlatStyle.System };
+        var cancel = new Button { Text = L.T("Annulla e chiudi", "Cancel and close"), Dock = DockStyle.Bottom, Height = 44, FlatStyle = FlatStyle.System };
         cancel.Click += async (_, _) => await ShutDown(confirm: false);
         var spacer = new Panel { Dock = DockStyle.Top, Height = 16, BackColor = loading.BackColor };
         var spacer2 = new Panel { Dock = DockStyle.Bottom, Height = 12, BackColor = loading.BackColor };
@@ -43,17 +43,17 @@ internal sealed class MainForm : Form
         loading.Controls.Add(inner);
         Controls.Add(web);
         Controls.Add(loading);
-        title.Text = "Avvio di Strata GUI…";
-        title.AccessibleName = "Stato";
+        title.Text = L.T("Avvio di Strata GUI…", "Starting Strata GUI…");
+        title.AccessibleName = L.T("Stato", "Status");
 
         tray.Icon = Icon;
         tray.Text = "Strata GUI";
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Apri", null, (_, _) => ShowWindow());
-        menu.Items.Add("Ricarica con altri parametri…", null, (_, _) => { ShowWindow(); OpenLoader(); });
+        menu.Items.Add(L.T("Apri", "Open"), null, (_, _) => ShowWindow());
+        menu.Items.Add(L.T("Ricarica con altri parametri…", "Reload with other settings…"), null, (_, _) => { ShowWindow(); OpenLoader(); });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Avvia solo server (per agenti)…", null, (_, _) => HeadlessFromTray());
-        menu.Items.Add("Spegni", null, async (_, _) => await ShutDown(confirm: true));
+        menu.Items.Add(L.T("Avvia solo server (per agenti)…", "Start a server only (for agents)…"), null, (_, _) => HeadlessFromTray());
+        menu.Items.Add(L.T("Spegni", "Switch off"), null, async (_, _) => await ShutDown(confirm: true));
         ((ToolStripMenuItem)menu.Items[0]).Font = new Font(menu.Font, FontStyle.Bold);
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => ShowWindow();
@@ -96,18 +96,20 @@ internal sealed class MainForm : Form
         int wanted = opts.Port ?? 7232;
         List<RunningServer> running;
         try { running = await Task.Run(() => host.Running(wanted)); }
-        catch (Exception e) { Fail($"Non riesco a interrogare Strata ({e.Message}). Controlla la cartella .venv.", exit: true); return; }
+        catch (Exception e) { Fail(L.T($"Non riesco a interrogare Strata ({e.Message}). Controlla la cartella .venv.", $"Strata cannot be queried ({e.Message}). Check the .venv folder."), exit: true); return; }
         if (opts.Mock) running = running.Where(s => s.Port == wanted).ToList();
         if (running.Count > 0)
         {
             var s = running[0];
-            var attach = new TaskDialogButton("Collegati al server in esecuzione");
-            var restart = new TaskDialogButton("Cambia modello (spegne quel server e ne avvia uno nuovo)");
+            var attach = new TaskDialogButton(L.T("Collegati al server in esecuzione", "Attach to the running server"));
+            var restart = new TaskDialogButton(L.T("Cambia modello (spegne quel server e ne avvia uno nuovo)", "Change the model (stops that server and starts a new one)"));
             var page = new TaskDialogPage
             {
-                Caption = "Strata GUI", Heading = "Un server Strata è già acceso",
-                Text = $"Un server Strata risponde su {s.Url}\nProfilo: {s.Profile ?? "(non indicato)"}\nModello: {s.Model} " +
-                       $"({(s.Loaded ? "caricato" : "non ancora caricato")})",
+                Caption = "Strata GUI", Heading = L.T("Un server Strata è già acceso", "A Strata server is already running"),
+                Text = L.T($"Un server Strata risponde su {s.Url}\nProfilo: {s.Profile ?? "(non indicato)"}\nModello: {s.Model} " +
+                           $"({(s.Loaded ? "caricato" : "non ancora caricato")})",
+                           $"A Strata server answers on {s.Url}\nProfile: {s.Profile ?? "(not said)"}\nModel: {s.Model} " +
+                           $"({(s.Loaded ? "loaded" : "not loaded yet")})"),
                 Buttons = { attach, restart, TaskDialogButton.Cancel }, Icon = TaskDialogIcon.Information,
             };
             var r = TaskDialog.ShowDialog(this, page);
@@ -115,7 +117,7 @@ internal sealed class MainForm : Form
             if (r != restart) { exiting = true; Close(); return; }
             // "Cambia modello": that server stops (only its own tree: unload, then its pid file / port), then this
             // window starts its own and the Loader picks the model
-            title.Text = "Spengo il server attuale…";
+            title.Text = L.T("Spengo il server attuale…", "Stopping the running server…");
             host.Attach(s);
             await host.Stop();
             await StartOwn(opts.Profile ?? s.Profile, s.Port, opts.Model, opts.VramGb);
@@ -126,9 +128,11 @@ internal sealed class MainForm : Form
 
     private async Task StartOwn(string? profile, int? port, string? model, double? vramGb)
     {
-        title.Text = "Avvio di Strata GUI…";
-        sub.Text = "Avvio il server web senza caricare il modello (pochi secondi): poi lo scegli e lo carichi nel Loader. " +
-                   "Chiudere questa finestra lascia Strata GUI acceso nell'area di notifica.";
+        title.Text = L.T("Avvio di Strata GUI…", "Starting Strata GUI…");
+        sub.Text = L.T("Avvio il server web senza caricare il modello (pochi secondi): poi lo scegli e lo carichi nel Loader. " +
+                       "Chiudere questa finestra lascia Strata GUI acceso nell'area di notifica.",
+                       "Starting the web server without loading the model (a few seconds): then choose and load it in the Loader. " +
+                       "Closing this window keeps Strata GUI running in the notification area.");
         loading.Visible = true; web.Visible = false; bar.Visible = true;
         if (model != null) AppState.SetLastModel(model);
         int gen = ++generation;                           // an earlier server's exit (a restart) is not this one's
@@ -140,7 +144,7 @@ internal sealed class MainForm : Form
     {
         if (exiting || restarting || gen != generation) return;
         if (!ready) { _ = FallBack(code); return; }
-        Fail($"Il server Strata si è chiuso (codice {code}).", exit: true);
+        Fail(L.T($"Il server Strata si è chiuso (codice {code}).", $"The Strata server closed (code {code})."), exit: true);
     }
 
     /// The web server did not start (no model yet, a model to prepare, a missing file, the port taken...): the native
@@ -148,21 +152,24 @@ internal sealed class MainForm : Form
     private async Task FallBack(int code)
     {
         var reasons = log.Lines.Where(l => l.Contains("[X]")).Select(l => l.Replace("[X]", "").Trim()).TakeLast(8).ToList();
-        string problem = $"Il server web di Strata non è partito (codice {code})" +
+        string problem = L.T($"Il server web di Strata non è partito (codice {code})", $"Strata's web server did not start (code {code})") +
                          (reasons.Count > 0 ? ":\n• " + string.Join("\n• ", reasons) : ".") +
-                         "\nIl log completo è nella finestra dietro questa. Scegli qui la cartella, il modello o il profilo e riprova.";
+                         L.T("\nIl log completo è nella finestra dietro questa. Scegli qui la cartella, il modello o il profilo e riprova.",
+                             "\nThe whole log is in the window behind this one. Choose the folder, the model or the profile here and try again.");
         ShowWindow();
         bar.Visible = false;
-        title.Text = "Il server non è partito";
+        title.Text = L.T("Il server non è partito", "The server did not start");
         using var f = new StartForm(host, opts.Profile, opts.Port, AppState.LastModel(), problem: problem);
         if (f.ShowDialog(this) != DialogResult.OK) { exiting = true; tray.Visible = false; Close(); return; }
         if (f.Headless)
         {
             AppState.SetLastModel(f.ModelId);
             host.StartHeadless(f.ProfileName!, f.Port, f.ModelId, f.VramGb);
-            MessageBox.Show(this, $"Il server parte in sfondo con il profilo «{f.ProfileName}» sulla porta {f.Port}, senza finestra.\n\n" +
-                                  $"Indirizzo: http://127.0.0.1:{f.Port}/  (controllo: /health)\nPer fermarlo: Ferma-Strata.ps1 --port {f.Port}",
-                            "Strata GUI - solo server", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, L.T($"Il server parte in sfondo con il profilo «{f.ProfileName}» sulla porta {f.Port}, senza finestra.\n\n" +
+                                       $"Indirizzo: http://127.0.0.1:{f.Port}/  (controllo: /health)\nPer fermarlo: Ferma-Strata.ps1 --port {f.Port}",
+                                       $"The server starts in the background with the profile “{f.ProfileName}” on port {f.Port}, without a window.\n\n" +
+                                       $"Address: http://127.0.0.1:{f.Port}/  (check: /health)\nTo stop it: Ferma-Strata.ps1 --port {f.Port}"),
+                            L.T("Strata GUI - solo server", "Strata GUI - server only"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             exiting = true; tray.Visible = false; Close(); return;
         }
         log.Clear();
@@ -180,8 +187,9 @@ internal sealed class MainForm : Form
         {
             ShowWindow();
             web.Visible = false; loading.Visible = true; bar.Visible = true;
-            title.Text = "Riavvio il server con il nuovo modello…";
-            sub.Text = "Il server legge il tokenizer e il nome del modello quando parte: lo riavvio, poi il Loader carica il modello.";
+            title.Text = L.T("Riavvio il server con il nuovo modello…", "Restarting the server with the new model…");
+            sub.Text = L.T("Il server legge il tokenizer e il nome del modello quando parte: lo riavvio, poi il Loader carica il modello.",
+                           "The server reads the model's tokenizer and name when it starts: it restarts, then the Loader loads the model.");
             await host.Stop();
             ready = false;
         }
@@ -211,8 +219,9 @@ internal sealed class MainForm : Form
         if (!up || exiting || gen != generation) return;
         if (opts.Now && !attached)
         {
-            title.Text = "Carico il modello…";
-            sub.Text = $"--subito: il modello si carica adesso (un minuto o due), poi si apre la chat. Server: http://127.0.0.1:{host.Port}/";
+            title.Text = L.T("Carico il modello…", "Loading the model…");
+            sub.Text = L.T($"--subito: il modello si carica adesso (un minuto o due), poi si apre la chat. Server: http://127.0.0.1:{host.Port}/",
+                           $"--subito: the model loads now (a minute or two), then the chat opens. Server: http://127.0.0.1:{host.Port}/");
             await host.LoadNow();
         }
         await ShowWeb(attached || opts.Now ? "" : "#loader");
@@ -226,31 +235,34 @@ internal sealed class MainForm : Form
             // a fresh document (the same URL but the hash would only scroll the old page)
             web.CoreWebView2.Navigate($"http://127.0.0.1:{host.Port}/?r={DateTime.Now.Ticks}{hash}");
             web.Visible = true; loading.Visible = false; ready = true;
-            tray.Text = $"Strata GUI · porta {host.Port}";
+            tray.Text = L.T($"Strata GUI · porta {host.Port}", $"Strata GUI · port {host.Port}");
             return;
         }
         try
         {
             string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Strata", "WebView2");
             var env = await CoreWebView2Environment.CreateAsync(null, data,
-                new CoreWebView2EnvironmentOptions { Language = System.Globalization.CultureInfo.CurrentUICulture.Name });
+                new CoreWebView2EnvironmentOptions { Language = L.Code == "it" ? "it-IT" : "en-US" });
             await web.EnsureCoreWebView2Async(env);
         }
         catch (Exception e)
         {
             // no WebView2 runtime (Windows 10 without Edge's runtime, a damaged install): the browser instead
             ShowWindow();
-            if (MessageBox.Show(this, "WebView2 non è disponibile (" + e.Message + ").\n\nStrata GUI è acceso: aprirlo nel browser?\n" +
-                                      $"({url} - per la finestra integrata installa «Microsoft Edge WebView2 Runtime»)",
+            if (MessageBox.Show(this, L.T("WebView2 non è disponibile (" + e.Message + ").\n\nStrata GUI è acceso: aprirlo nel browser?\n" +
+                                           $"({url} - per la finestra integrata installa «Microsoft Edge WebView2 Runtime»)",
+                                           "WebView2 is not available (" + e.Message + ").\n\nStrata GUI is running: open it in the browser?\n" +
+                                           $"({url} - for the window install the “Microsoft Edge WebView2 Runtime”)"),
                                 "Strata GUI", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
             {
                 try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
             }
-            title.Text = "Strata GUI è acceso";
-            sub.Text = $"Aperto nel browser: {url}. L'icona nell'area di notifica lo spegne (tasto destro → Spegni).";
+            title.Text = L.T("Strata GUI è acceso", "Strata GUI is running");
+            sub.Text = L.T($"Aperto nel browser: {url}. L'icona nell'area di notifica lo spegne (tasto destro → Spegni).",
+                           $"Open in the browser: {url}. The notification-area icon switches it off (right click → Switch off).");
             bar.Visible = false;
             ready = true;
-            tray.Text = $"Strata GUI · porta {host.Port}";
+            tray.Text = L.T($"Strata GUI · porta {host.Port}", $"Strata GUI · port {host.Port}");
             return;
         }
         var core = web.CoreWebView2;
@@ -274,7 +286,7 @@ internal sealed class MainForm : Form
         web.Visible = true;
         loading.Visible = false;
         ready = true;
-        tray.Text = $"Strata GUI · porta {host.Port}";
+        tray.Text = L.T($"Strata GUI · porta {host.Port}", $"Strata GUI · port {host.Port}");
     }
 
     /// What the page asks the app (serve/web/loader.js, only inside this window): the native folder picker, and a
@@ -287,7 +299,7 @@ internal sealed class MainForm : Form
         string? type = m.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
         if (type == "pickFolder")
         {
-            using var d = new FolderBrowserDialog { Description = "La cartella dei modelli GGUF", UseDescriptionForTitle = true, ShowNewFolderButton = false };
+            using var d = new FolderBrowserDialog { Description = L.T("La cartella dei modelli GGUF", "The GGUF models folder"), UseDescriptionForTitle = true, ShowNewFolderButton = false };
             if (m.TryGetProperty("initial", out var ini) && ini.ValueKind == JsonValueKind.String && Directory.Exists(ini.GetString()))
                 d.InitialDirectory = ini.GetString()!;
             string? path = d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
@@ -320,8 +332,10 @@ internal sealed class MainForm : Form
         using var f = new StartForm(host, host.ProfileName, null, AppState.LastModel(), headlessOnly: true);
         if (f.ShowDialog(this) != DialogResult.OK) return;
         host.StartHeadless(f.ProfileName!, f.Port, f.ModelId, f.VramGb);
-        MessageBox.Show(this, $"Lo script avvia un server in sfondo con «{f.ProfileName}» sulla porta {f.Port}. Se un server " +
-                              "Strata è già acceso, lo segnala e non ne avvia un altro.", "Strata GUI", MessageBoxButtons.OK,
+        MessageBox.Show(this, L.T($"Lo script avvia un server in sfondo con «{f.ProfileName}» sulla porta {f.Port}. Se un server " +
+                                   "Strata è già acceso, lo segnala e non ne avvia un altro.",
+                                   $"The script starts a server in the background with “{f.ProfileName}” on port {f.Port}. If a Strata " +
+                                   "server already runs, it says so and starts no other one."), "Strata GUI", MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
     }
 
@@ -342,7 +356,9 @@ internal sealed class MainForm : Form
     private void HintOnce()
     {
         if (AppState.Flag("trayHint")) return;
-        tray.ShowBalloonTip(6000, "Strata GUI è ancora acceso", "Spegnilo dall'icona nell'area di notifica (tasto destro → Spegni).", ToolTipIcon.Info);
+        tray.ShowBalloonTip(6000, L.T("Strata GUI è ancora acceso", "Strata GUI is still running"),
+                            L.T("Spegnilo dall'icona nell'area di notifica (tasto destro → Spegni).",
+                                "Switch it off from the notification-area icon (right click → Switch off)."), ToolTipIcon.Info);
         AppState.SetFlag("trayHint");
     }
 
@@ -350,20 +366,24 @@ internal sealed class MainForm : Form
     {
         if (exiting) return;
         if (confirm && !host.Owned && host.Port > 0 &&
-            MessageBox.Show(this, $"Il server sulla porta {host.Port} non è stato avviato da questa finestra. Spegnerlo comunque?",
+            MessageBox.Show(this, L.T($"Il server sulla porta {host.Port} non è stato avviato da questa finestra. Spegnerlo comunque?",
+                                       $"The server on port {host.Port} was not started by this window. Switch it off anyway?"),
                             "Strata GUI", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         exiting = true;
         ShowWindow();
         web.Visible = false; loading.Visible = true;
-        title.Text = "Spengo Strata GUI…";
-        sub.Text = "Scarico il modello e chiudo server e motore; poi controllo che la memoria sia tornata libera.";
+        title.Text = L.T("Spengo Strata GUI…", "Switching Strata GUI off…");
+        sub.Text = L.T("Scarico il modello e chiudo server e motore; poi controllo che la memoria sia tornata libera.",
+                       "Unloading the model and closing the server and the engine; then checking that the memory came back.");
         (double before, double after) = (0, 0);
         if (host.Port > 0) (before, after) = await host.Stop();
         tray.Visible = false;
         if (confirm && host.Port > 0)
-            MessageBox.Show(this, $"Strata GUI è spento.\n\nRAM disponibile: {before:F1} GiB prima, {after:F1} GiB adesso " +
-                                  $"({after - before:+0.0;-0.0} GiB).", "Strata GUI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, L.T($"Strata GUI è spento.\n\nRAM disponibile: {before:F1} GiB prima, {after:F1} GiB adesso " +
+                                       $"({after - before:+0.0;-0.0} GiB).",
+                                       $"Strata GUI is off.\n\nRAM available: {before:F1} GiB before, {after:F1} GiB now " +
+                                       $"({after - before:+0.0;-0.0} GiB)."), "Strata GUI", MessageBoxButtons.OK, MessageBoxIcon.Information);
         Close();
     }
 

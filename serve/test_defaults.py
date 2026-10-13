@@ -192,5 +192,51 @@ class PageRules(unittest.TestCase):
         self.assertEqual((r["s"]["temperature"], r["s"]["top_p"], r["s"]["top_k"]), (0.6, 0.95, 20))
 
 
+class Language(unittest.TestCase):
+    """The language: --lang / STRATA_LANG > the per-user setting > English (never the OS's); GET / POST /lang."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"STRATA_LOADER_DATA": self.tmp.name})
+        self.env.start()
+        os.environ.pop("STRATA_LANG", None)
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_rules(self):
+        self.assertEqual(L.ui_lang(), "en")                        # nothing chosen: English
+        L.set_ui_lang("it")
+        self.assertEqual(L.ui_lang(), "it")
+        with mock.patch.dict(os.environ, {"STRATA_LANG": "en"}):
+            self.assertEqual(L.ui_lang(), "en")                    # --lang / STRATA_LANG win
+        L.set_ui_lang("auto")
+        self.assertEqual((L.ui_lang(), L.load_settings().get("lang")), ("en", None))
+        with self.assertRaises(L.LoaderError):
+            L.set_ui_lang("fr")
+
+    def test_endpoint(self):
+        tok = ByteTokenizer()
+        svc = Service(MockEngine(tok, "ok"), tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        httpd = serve(svc, port=0)
+        host = f"127.0.0.1:{httpd.server_address[1]}"
+
+        def call(method, body=None):
+            req = urllib.request.Request(f"http://{host}/lang", method=method,
+                                         headers={"Content-Type": "application/json", "Origin": f"http://{host}"},
+                                         data=None if body is None else json.dumps(body).encode())
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.loads(r.read())
+        try:
+            self.assertEqual(call("GET"), {"lang": "en", "saved": None})
+            self.assertEqual(call("POST", {"lang": "it"}), {"lang": "it", "saved": "it"})
+            self.assertEqual(L.load_settings()["lang"], "it")
+            self.assertEqual(call("POST", {"lang": "auto"}), {"lang": "en", "saved": None})
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            os.environ.pop("STRATA_LANG", None)
+
 if __name__ == "__main__":
     unittest.main()

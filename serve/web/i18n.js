@@ -5,7 +5,7 @@
 const STRINGS = {
   en: {
     "tab.chat": "Chat", "tab.monitor": "Monitor", "tab.loader": "Loader", "tab.loader.short": "Loader", "tab.about": "About",
-    "lang": "Language", "lang.auto": "Automatic (browser)", copy: "Copy", tokens: "tokens", experts: "experts", auto: "automatic",
+    "lang": "Language", "lang.auto": "Default (English)", copy: "Copy", tokens: "tokens", experts: "experts", auto: "automatic",
     "ld.title": "Load the model", "ld.profile": "Load profile",
     "ld.p.save": "Save as…", "ld.p.default": "Make default", "ld.p.rename": "Rename", "ld.p.delete": "Delete",
     "ld.p.export": "Export", "ld.p.import": "Import", "ld.p.def": "default", "ld.p.custom": "Values edited here",
@@ -155,7 +155,7 @@ const STRINGS = {
   },
   it: {
     "tab.chat": "Chat", "tab.monitor": "Monitor", "tab.loader": "Carica modello", "tab.loader.short": "Carica", "tab.about": "Info",
-    "lang": "Lingua", "lang.auto": "Automatica (browser)", copy: "Copia", tokens: "token", experts: "esperti", auto: "automatico",
+    "lang": "Lingua", "lang.auto": "Predefinita (inglese)", copy: "Copia", tokens: "token", experts: "esperti", auto: "automatico",
     "ld.title": "Carica il modello", "ld.profile": "Profilo di carico",
     "ld.p.save": "Salva come…", "ld.p.default": "Rendi predefinito", "ld.p.rename": "Rinomina", "ld.p.delete": "Elimina",
     "ld.p.export": "Esporta", "ld.p.import": "Importa", "ld.p.def": "predefinito", "ld.p.custom": "Valori modificati qui",
@@ -305,13 +305,32 @@ const STRINGS = {
   },
 };
 
+// The language: the per-user setting the server keeps (GET /lang: chosen here in About > Settings, in the app or with
+// the scripts' --lang; shared by the app, the scripts and every page), else this browser's copy of it, else English -
+// never the browser's or Windows' language (the owner's rule).
 let LANG = "en";
-try {
-  const saved = localStorage.getItem("strata.lang");
-  LANG = saved && saved !== "auto" ? saved : ((navigator.language || "en").toLowerCase().startsWith("it") ? "it" : "en");
-} catch (e) {
-  LANG = (navigator.language || "en").toLowerCase().startsWith("it") ? "it" : "en";
-}
+let LANG_SAVED = null;
+(function () {
+  let cached = null;
+  try { cached = localStorage.getItem("strata.lang"); } catch (e) { /* private mode */ }
+  try {
+    const x = new XMLHttpRequest();
+    x.open("GET", "lang", false);                  // before the first paint: the words must not flash in another language
+    let key = "";
+    try { key = JSON.parse(localStorage.getItem("strata.apikey") || '""'); } catch (e) { /* none */ }
+    if (key) x.setRequestHeader("Authorization", "Bearer " + key);
+    x.send();
+    if (x.status === 200) {
+      const j = JSON.parse(x.responseText);
+      LANG = j.lang || "en";
+      LANG_SAVED = j.saved || null;
+      try { localStorage.setItem("strata.lang", LANG_SAVED || "auto"); } catch (e) { /* private mode */ }
+      return;
+    }
+  } catch (e) { /* the server cannot be reached: this browser's copy */ }
+  LANG = cached && cached !== "auto" ? cached : "en";
+  LANG_SAVED = cached && cached !== "auto" ? cached : null;
+})();
 if (!STRINGS[LANG]) LANG = "en";
 document.documentElement.lang = LANG;
 

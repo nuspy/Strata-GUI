@@ -13,8 +13,9 @@ namespace StrataApp;
 internal sealed record Profile(string Id, string Name, int Port, string Summary, bool Builtin, string Model = "", int? VramReserveMib = null);
 internal sealed record ModelInfo(string Id, string Name, string Status, string Reason, string Quant, double SizeGb, string Publisher, bool Current)
 {
-    public string StatusIt => Status switch { "ready" => "Pronto", "prepare" => "Da preparare", _ => "Non compatibile" };
-    public override string ToString() => $"[{StatusIt}]  {Name}  —  {(Publisher.Length > 0 ? Publisher + " · " : "")}{Quant} · {SizeGb:0.#} GB";
+    public string StatusText => Status switch { "ready" => L.T("Pronto", "Ready"), "prepare" => L.T("Da preparare", "To prepare"),
+                                                _ => L.T("Non compatibile", "Not compatible") };
+    public override string ToString() => $"[{StatusText}]  {Name}  —  {(Publisher.Length > 0 ? Publisher + " · " : "")}{Quant} · {SizeGb:0.#} GB";
 }
 internal sealed record ModelsState(string? Dir, bool DirSet, bool DirOk, string? DirError, List<string> Suggestions, List<ModelInfo> Models, string? DefaultModel);
 internal sealed record RunningServer(int Port, int? Pid, string? Profile, string? Model, bool Loaded, string Url);
@@ -62,6 +63,9 @@ internal sealed class ServerHost : IDisposable
     private static string? Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+    /// A message of serve/loader_cli.py in the app's language: "<name>_it" in Italian, "<name>" in English.
+    private static string? Msg(JsonElement e, string name) => L.Code == "it" ? Str(e, name + "_it") ?? Str(e, name) : Str(e, name) ?? Str(e, name + "_it");
+
     public (List<Profile> items, string defaultId) Profiles()
     {
         var (_, j) = Cli("profiles", "--base", BaseConfig);
@@ -85,7 +89,7 @@ internal sealed class ServerHost : IDisposable
         var models = new List<ModelInfo>();
         foreach (var m in j.GetProperty("models").EnumerateArray())
         {
-            string reason = m.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.Object ? Str(r, "it") ?? "" : "";
+            string reason = m.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.Object ? Str(r, L.Code) ?? Str(r, "en") ?? "" : "";
             models.Add(new ModelInfo(Str(m, "id")!, Str(m, "name") ?? "", Str(m, "status") ?? "incompatible", reason,
                                      Str(m, "quant") ?? "", m.TryGetProperty("size_gb", out var g) && g.ValueKind == JsonValueKind.Number ? g.GetDouble() : 0,
                                      Str(m, "publisher") ?? "", m.TryGetProperty("current", out var c) && c.ValueKind == JsonValueKind.True));
@@ -93,7 +97,7 @@ internal sealed class ServerHost : IDisposable
         var sugg = new List<string>();
         if (j.TryGetProperty("suggestions", out var ss) && ss.ValueKind == JsonValueKind.Array)
             foreach (var s in ss.EnumerateArray()) if (Str(s, "path") is { } p) sugg.Add(p);
-        string? dirErr = j.TryGetProperty("dir_error", out var de) && de.ValueKind == JsonValueKind.Object ? Str(de, "it") : null;
+        string? dirErr = j.TryGetProperty("dir_error", out var de) && de.ValueKind == JsonValueKind.Object ? Str(de, L.Code) ?? Str(de, "en") : null;
         var (_, d) = Cli("default-model");
         return new ModelsState(Str(j, "dir"), j.TryGetProperty("dir_set", out var ds) && ds.ValueKind == JsonValueKind.True,
                                j.TryGetProperty("dir_ok", out var dk) && dk.ValueKind == JsonValueKind.True, dirErr, sugg, models,
@@ -104,13 +108,13 @@ internal sealed class ServerHost : IDisposable
     public string? SetModelsDir(string path)
     {
         var (code, j) = Cli("models-dir", "--set", path);
-        return code == 0 ? null : Str(j, "error_it") ?? $"cartella non accettata (codice {code})";
+        return code == 0 ? null : Msg(j, "error") ?? L.T($"cartella non accettata (codice {code})", $"folder not accepted (code {code})");
     }
 
     public string? SetDefaultModel(string id)
     {
         var (code, j) = Cli("default-model", "--set", id);
-        return code == 0 ? null : Str(j, "error_it") ?? $"non impostato (codice {code})";
+        return code == 0 ? null : Msg(j, "error") ?? L.T($"non impostato (codice {code})", $"not set (code {code})");
     }
 
     public List<RunningServer> Running(int extraPort)
@@ -138,9 +142,9 @@ internal sealed class ServerHost : IDisposable
         if (vramGb is double g) { args.Add("--vram-reserve-mib"); args.Add(((int)Math.Round(g * 1024)).ToString()); }
         var (code, j) = Cli(args.ToArray());
         if (code == 0) return null;
-        if (j.TryGetProperty("problems_it", out var pr) && pr.GetArrayLength() > 0)
+        if (j.TryGetProperty(L.Code == "it" ? "problems_it" : "problems", out var pr) && pr.GetArrayLength() > 0)
             return string.Join("\n\n", pr.EnumerateArray().Select(x => "• " + x.GetString()));
-        return j.TryGetProperty("error_it", out var e) ? e.GetString() : $"controllo non riuscito (codice {code})";
+        return Msg(j, "error") ?? L.T($"controllo non riuscito (codice {code})", $"check failed (code {code})");
     }
 
     // ------------------------------------------------------------------ start
@@ -183,7 +187,7 @@ internal sealed class ServerHost : IDisposable
         else
         {
             psi = new ProcessStartInfo(PowerShell());
-            var args = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"), "-perApp" };
+            var args = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"), "-perApp", "--lang", L.Code };
             if (!string.IsNullOrEmpty(profile)) { args.Add("--config"); args.Add(profile); }
             if (port is int pt) { args.Add("--port"); args.Add(pt.ToString()); }
             args.AddRange(ModelArgs(model, vramGb));
@@ -228,7 +232,7 @@ internal sealed class ServerHost : IDisposable
     {
         var psi = new ProcessStartInfo(PowerShell()) { WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Avvia-Strata.ps1"),
-                                  "-server", "--config", profile, "--port", port.ToString() }.Concat(ModelArgs(model, vramGb)))
+                                  "-server", "--config", profile, "--port", port.ToString(), "--lang", L.Code }.Concat(ModelArgs(model, vramGb)))
             psi.ArgumentList.Add(a);
         Process.Start(psi);
     }
@@ -271,7 +275,7 @@ internal sealed class ServerHost : IDisposable
         {
             var psi = new ProcessStartInfo(PowerShell()) { WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true };
             foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "Ferma-Strata.ps1"),
-                                      "--port", Port.ToString() })
+                                      "--port", Port.ToString(), "--lang", L.Code })
                 psi.ArgumentList.Add(a);
             using var p = Process.Start(psi)!;
             await p.WaitForExitAsync();

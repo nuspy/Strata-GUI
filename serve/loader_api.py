@@ -501,6 +501,28 @@ def presets(req: dict | None = None) -> tuple[int, dict]:
     return 200, {"items": items, "default": L.default_id("presets"), "machine_default": L.MACHINE_ID}
 
 
+# ------------------------------------------------------------------------------------------------ the language
+def lang_view() -> tuple[int, dict]:
+    """GET /lang: the language of the page, the app and the scripts ("it" or "en": STRATA_LANG, else the per-user
+    setting, else English) and the setting itself (null = not chosen: English)."""
+    saved = L.load_settings().get("lang")
+    return 200, {"lang": L.ui_lang(), "saved": saved if saved in ("it", "en") else None}
+
+
+def lang_post(req: dict) -> tuple[int, dict]:
+    """POST /lang {"lang": "it" | "en" | "auto"}: the per-user setting (the app and the scripts read it at their next
+    start; this server at once)."""
+    try:
+        v = L.set_ui_lang(req.get("lang"))
+    except L.LoaderError as e:
+        return 400, e.body()
+    if v:
+        os.environ["STRATA_LANG"] = v
+    else:
+        os.environ.pop("STRATA_LANG", None)
+    return lang_view()
+
+
 # ------------------------------------------------------------------------------------------------ the chat's context
 def chat_fit(svc, req: dict) -> tuple[int, dict]:
     """POST /chat/fit: the chat's messages fitted to the context by the chosen policy (serve/context_fit.py), counted

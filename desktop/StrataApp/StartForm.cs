@@ -76,13 +76,14 @@ internal sealed class StartForm : Form
     // the model
     private readonly ComboBox models = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Font = Big };
     private readonly Label modelWhy = new() { AutoSize = true, MaximumSize = new Size(780, 0), ForeColor = Color.FromArgb(48, 48, 48) };
-    private readonly CheckBox makeDefault = new() { Text = "Usa come modello predefinito per il server", AutoSize = true, MinimumSize = new Size(0, 32) };
+    private readonly CheckBox makeDefault = new() { Text = L.T("Usa come modello predefinito per il server", "Use as the default server model"), AutoSize = true, MinimumSize = new Size(0, 32) };
     private readonly Label folderLine = new() { AutoSize = true, ForeColor = Color.FromArgb(90, 90, 90), MaximumSize = new Size(620, 0) };
     // profile, VRAM, port
     private readonly ComboBox list = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Font = Big };
     private readonly NumericUpDown vram = new() { Minimum = 0.5m, Maximum = 48, Increment = 0.25m, DecimalPlaces = 2, Width = 120, Font = Big };
     private readonly Label vramHint = new() { AutoSize = true, MaximumSize = new Size(620, 0), ForeColor = Color.FromArgb(90, 90, 90),
-                                              Text = "Gli esperti prendono la VRAM che resta. Più VRAM libera: meno esperti sulla GPU (un po' più lento) e meno commit. Sotto 1 GB il desktop può restare senza." };
+                                              Text = L.T("Gli esperti prendono la VRAM che resta. Più VRAM libera: meno esperti sulla GPU (un po' più lento) e meno commit. Sotto 1 GB il desktop può restare senza.",
+                                                          "The experts take the VRAM that is left. More VRAM free: fewer experts on the GPU (a little slower) and less commit. Below 1 GB the desktop can run short.") };
     private readonly NumericUpDown port = new() { Minimum = 1, Maximum = 65535, Value = 7232, Width = 120, Font = Big };
     private readonly Button ok, headless;
     private List<Profile> profiles = new();
@@ -94,7 +95,7 @@ internal sealed class StartForm : Form
     {
         this.host = host; this.wanted = wanted; this.portOverride = portOverride; this.lastModel = lastModel;
         HeadlessOnly = headlessOnly;
-        Text = "Strata GUI - avvio";
+        Text = L.T("Strata GUI - avvio", "Strata GUI - start");
         FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = false; MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -104,22 +105,23 @@ internal sealed class StartForm : Form
 
         // the folder prompt: shown first while no readable folder is set
         var fl = folderBox;
-        fl.Controls.Add(new Label { Text = "Prima di continuare: dove sono i tuoi modelli?", AutoSize = true, Font = new Font("Segoe UI", 12.5f, FontStyle.Bold) });
-        fl.Controls.Add(new Label { Text = "La cartella dei modelli GGUF (LM Studio, la cache di Hugging Face o una cartella qualsiasi). Strata GUI legge solo le intestazioni dei file e dice quali modelli può eseguire.",
+        fl.Controls.Add(new Label { Text = L.T("Prima di continuare: dove sono i tuoi modelli?", "Before going on: where are your models?"), AutoSize = true, Font = new Font("Segoe UI", 12.5f, FontStyle.Bold) });
+        fl.Controls.Add(new Label { Text = L.T("La cartella dei modelli GGUF (LM Studio, la cache di Hugging Face o una cartella qualsiasi). Strata GUI legge solo le intestazioni dei file e dice quali modelli può eseguire.",
+                                                 "The GGUF models folder (LM Studio, the Hugging Face cache or any folder). Strata GUI reads only the files' headers and says which models it can run."),
                                     AutoSize = true, MaximumSize = new Size(780, 0), Padding = new Padding(0, 4, 0, 8) });
         var row = new TableLayoutPanel { Anchor = AnchorStyles.Left | AnchorStyles.Right, AutoSize = true, ColumnCount = 3 };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var browse = new Button { Text = "Sfoglia…", AutoSize = true, MinimumSize = new Size(110, 40) };
-        var use = new Button { Text = "Usa questa cartella", AutoSize = true, MinimumSize = new Size(170, 40) };
+        var browse = new Button { Text = L.T("Sfoglia…", "Browse…"), AutoSize = true, MinimumSize = new Size(110, 40) };
+        var use = new Button { Text = L.T("Usa questa cartella", "Use this folder"), AutoSize = true, MinimumSize = new Size(170, 40) };
         row.Controls.Add(folder, 0, 0); row.Controls.Add(browse, 1, 0); row.Controls.Add(use, 2, 0);
         fl.Controls.Add(row);
         fl.Controls.Add(folderErr);
         fl.Controls.Add(suggest);
         browse.Click += (_, _) =>
         {
-            using var d = new FolderBrowserDialog { Description = "La cartella dei modelli GGUF", UseDescriptionForTitle = true, ShowNewFolderButton = false };
+            using var d = new FolderBrowserDialog { Description = L.T("La cartella dei modelli GGUF", "The GGUF models folder"), UseDescriptionForTitle = true, ShowNewFolderButton = false };
             if (Directory.Exists(folder.Text)) d.InitialDirectory = folder.Text;
             if (d.ShowDialog(this) == DialogResult.OK) { folder.Text = d.SelectedPath; SaveFolder(); }
         };
@@ -132,28 +134,28 @@ internal sealed class StartForm : Form
                                           BackColor = Color.FromArgb(253, 236, 238), ForeColor = Color.FromArgb(140, 20, 36),
                                           AccessibleRole = AccessibleRole.Alert });
         grid.Controls.Add(folderBox);
-        grid.Controls.Add(H("Modello"));
+        grid.Controls.Add(H(L.T("Modello", "Model")));
         grid.Controls.Add(models);
         grid.Controls.Add(modelWhy);
         var mrow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true };
-        var change = new Button { Text = "Cambia cartella…", AutoSize = true, MinimumSize = new Size(150, 36) };
+        var change = new Button { Text = L.T("Cambia cartella…", "Change folder…"), AutoSize = true, MinimumSize = new Size(150, 36) };
         change.Click += (_, _) => { folderBox.Visible = true; folder.Focus(); };
         mrow.Controls.Add(makeDefault); mrow.Controls.Add(change); mrow.Controls.Add(folderLine);
         grid.Controls.Add(mrow);
-        grid.Controls.Add(H("Profilo di carico"));
+        grid.Controls.Add(H(L.T("Profilo di carico", "Load profile")));
         grid.Controls.Add(list);
-        grid.Controls.Add(new Label { Text = "I profili si creano e si scelgono come predefiniti nel Loader (Carica modello).", AutoSize = true, ForeColor = Color.FromArgb(90, 90, 90) });
-        grid.Controls.Add(H("VRAM da lasciare libera (GB)"));
+        grid.Controls.Add(new Label { Text = L.T("I profili si creano e si scelgono come predefiniti nel Loader (Carica modello).", "Profiles are made and made the default in the Loader."), AutoSize = true, ForeColor = Color.FromArgb(90, 90, 90) });
+        grid.Controls.Add(H(L.T("VRAM da lasciare libera (GB)", "VRAM to leave free (GB)")));
         var vrow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true };
         vrow.Controls.Add(vram); vrow.Controls.Add(vramHint);
         grid.Controls.Add(vrow);
-        grid.Controls.Add(H("Porta"));
+        grid.Controls.Add(H(L.T("Porta", "Port")));
         grid.Controls.Add(port);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 64, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(16, 10, 16, 10) };
-        ok = new Button { Text = HeadlessOnly ? "Avvia solo server" : "Avvia", AutoSize = true, MinimumSize = new Size(150, 44), DialogResult = DialogResult.OK };
-        headless = new Button { Text = "Avvia solo server", AutoSize = true, MinimumSize = new Size(200, 44) };
-        var cancel = new Button { Text = "Esci", AutoSize = true, MinimumSize = new Size(100, 44), DialogResult = DialogResult.Cancel };
+        ok = new Button { Text = HeadlessOnly ? L.T("Avvia solo server", "Start a server only") : L.T("Avvia", "Start"), AutoSize = true, MinimumSize = new Size(150, 44), DialogResult = DialogResult.OK };
+        headless = new Button { Text = L.T("Avvia solo server", "Start a server only"), AutoSize = true, MinimumSize = new Size(200, 44) };
+        var cancel = new Button { Text = L.T("Esci", "Quit"), AutoSize = true, MinimumSize = new Size(100, 44), DialogResult = DialogResult.Cancel };
         buttons.Controls.Add(ok);
         if (!HeadlessOnly) buttons.Controls.Add(headless);
         buttons.Controls.Add(cancel);
@@ -173,10 +175,10 @@ internal sealed class StartForm : Form
         loading = true;
         string def = "builtin:safe";
         try { (profiles, def) = host.Profiles(); }
-        catch (Exception e) { profiles = new() { new Profile("builtin:safe", "Valori sicuri", 7232, "", true) }; modelWhy.Text = "Profili non letti: " + e.Message; }
+        catch (Exception e) { profiles = new() { new Profile("builtin:safe", "Valori sicuri", 7232, "", true) }; modelWhy.Text = L.T("Profili non letti: ", "Profiles not read: ") + e.Message; }
         list.Items.Clear();
         foreach (var p in profiles)
-            list.Items.Add($"{p.Name}{(p.Id == def ? "  ★ predefinito" : "")}{(p.Summary.Length > 0 ? "  —  " + p.Summary : "")}");
+            list.Items.Add($"{p.Name}{(p.Id == def ? L.T("  ★ predefinito", "  ★ default") : "")}{(p.Summary.Length > 0 ? "  —  " + p.Summary : "")}");
         int i = profiles.FindIndex(p => wanted != null ? string.Equals(p.Name, wanted, StringComparison.OrdinalIgnoreCase) : p.Id == def);
         list.SelectedIndex = Math.Max(0, i);
         if (portOverride != null) port.Value = portOverride.Value;
@@ -187,7 +189,7 @@ internal sealed class StartForm : Form
     private void LoadModels(bool rescan)
     {
         try { state = host.Models(rescan); }
-        catch (Exception e) { state = null; modelWhy.Text = "Cartella dei modelli non letta: " + e.Message; }
+        catch (Exception e) { state = null; modelWhy.Text = L.T("Cartella dei modelli non letta: ", "Models folder not read: ") + e.Message; }
         bool unset = state == null || !state.DirSet || !state.DirOk;
         folderBox.Visible = unset;
         folder.Text = state?.Dir ?? folder.Text;
@@ -199,13 +201,15 @@ internal sealed class StartForm : Form
             b.Click += (_, _) => { folder.Text = s; folder.Focus(); };
             suggest.Controls.Add(b);
         }
-        folderLine.Text = state?.Dir is { } d && !unset ? $"Cartella: {d}" : "";
+        folderLine.Text = state?.Dir is { } d && !unset ? L.T($"Cartella: {d}", $"Folder: {d}") : "";
         models.Items.Clear();
         var usable = (state?.Models ?? new()).Where(m => m.Status != "incompatible").ToList();
         foreach (var m in usable) models.Items.Add(m);
         int bad = (state?.Models ?? new()).Count - usable.Count;
         if (models.Items.Count == 0)
-            modelWhy.Text = unset ? "Imposta la cartella dei modelli qui sopra." : $"Nessun modello che Strata possa eseguire in questa cartella ({bad} non compatibili: vedi il Loader).";
+            modelWhy.Text = unset ? L.T("Imposta la cartella dei modelli qui sopra.", "Set the models folder above.") :
+                L.T($"Nessun modello che Strata possa eseguire in questa cartella ({bad} non compatibili: vedi il Loader).",
+                    $"No model Strata can run is in this folder ({bad} not compatible: see the Loader).");
         // the model used last time, else the profile's, else the default server model
         string? want = lastModel ?? Prof()?.Model ?? state?.DefaultModel;
         int k = usable.FindIndex(m => string.Equals(m.Id, want, StringComparison.OrdinalIgnoreCase));
@@ -240,8 +244,10 @@ internal sealed class StartForm : Form
         makeDefault.Checked = string.Equals(state?.DefaultModel, m.Id, StringComparison.OrdinalIgnoreCase);
         modelWhy.Text = m.Status switch
         {
-            "ready" => $"Pronto per Strata.{(m.Current ? " È il modello della configurazione di base." : "")}",
-            "prepare" => $"Da preparare: {m.Reason}. Preparalo nel Loader («Prepara») oppure con Avvia-Strata.ps1 --model \"{m.Id}\" -Prepara.",
+            "ready" => L.T($"Pronto per Strata.{(m.Current ? " È il modello della configurazione di base." : "")}",
+                            $"Ready for Strata.{(m.Current ? " It is the base config's model." : "")}"),
+            "prepare" => L.T($"Da preparare: {m.Reason}. Preparalo nel Loader («Prepara») oppure con Avvia-Strata.ps1 --model \"{m.Id}\" -Prepara.",
+                              $"To prepare: {m.Reason}. Prepare it in the Loader (Prepare) or with Avvia-Strata.ps1 --model \"{m.Id}\" -Prepara."),
             _ => m.Reason,
         };
     }
@@ -250,8 +256,8 @@ internal sealed class StartForm : Form
     {
         folderErr.Text = "";
         string p = folder.Text.Trim().Trim('"');
-        if (p.Length == 0) { folderErr.Text = "Scrivi il percorso della cartella o usa «Sfoglia…»."; return; }
-        if (!Path.IsPathRooted(p)) { folderErr.Text = "Serve un percorso completo (per esempio C:\\…)."; return; }
+        if (p.Length == 0) { folderErr.Text = L.T("Scrivi il percorso della cartella o usa «Sfoglia…».", "Write the folder's path or use Browse…."); return; }
+        if (!Path.IsPathRooted(p)) { folderErr.Text = L.T("Serve un percorso completo (per esempio C:\\…).", "A full path is needed (for example C:\\…)."); return; }
         string? err;
         try { err = host.SetModelsDir(p); }
         catch (Exception e) { err = e.Message; }

@@ -1489,9 +1489,12 @@ $("s-p-file").onchange = async () => {
 };
 
 // ------------------------------------------------------------------ language
-try { $("lang-select").value = localStorage.getItem("strata.lang") || "auto"; } catch (e) { /* ignore */ }
-$("lang-select").onchange = () => {
-  try { localStorage.setItem("strata.lang", $("lang-select").value); } catch (e) { /* ignore */ }
+// the language: one per-user setting for this page, the app and the scripts (POST /lang), English by default
+$("lang-select").value = LANG_SAVED || "auto";
+$("lang-select").onchange = async () => {
+  const v = $("lang-select").value;
+  try { localStorage.setItem("strata.lang", v); } catch (e) { /* ignore */ }
+  try { await fetch("lang", {method: "POST", headers: headers(true), body: JSON.stringify({lang: v})}); } catch (e) { /* kept here */ }
   location.reload();
 };
 applyI18n();

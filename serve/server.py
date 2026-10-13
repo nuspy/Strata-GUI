@@ -4976,6 +4976,11 @@ def make_handler(svc: Service):
                     else:
                         self._json(200, loader_api.status(svc))
                 return
+            if path == "/lang":                              # the language of the page, the app, the scripts
+                if self._authorized():
+                    from serve import loader_api
+                    self._json(*loader_api.lang_view())
+                return
             if path == "/presets":                           # the Chat's inference presets, shared by every page
                 if self._authorized():
                     from serve import loader_api
@@ -5072,7 +5077,7 @@ def make_handler(svc: Service):
                 self._config_post()
                 return
             if path in ("/loader/predict", "/loader/apply", "/loader/calibrate", "/loader/profiles", "/loader/models",
-                        "/loader/safe", "/loader/wizard", "/presets", "/chat/fit"):
+                        "/loader/safe", "/loader/wizard", "/presets", "/chat/fit", "/lang"):
                 self._loader_post(path)
                 return
             if path in ("/unload", "/load") and not self._control_body():
@@ -5362,6 +5367,9 @@ def make_handler(svc: Service):
                 return
             if path == "/presets":
                 self._json(*loader_api.presets(req))
+                return
+            if path == "/lang":
+                self._json(*loader_api.lang_post(req))
                 return
             if path == "/chat/fit":
                 self._json(*loader_api.chat_fit(svc, req))

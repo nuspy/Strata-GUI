@@ -14,6 +14,7 @@ internal sealed class Options
     public string BaseConfig = "strata-orca-iq3_xxs.json";   // optional: without it the chosen model's settings write one
     public bool DialogOnly;
     public bool MigrateOnly;
+    public string? Lang;              // --lang it|en: else STRATA_LANG, the per-user setting, English
 
     public static Options Parse(string[] args)
     {
@@ -29,6 +30,7 @@ internal sealed class Options
                 case "--mock": o.Mock = true; break;
                 case "--profilo": case "--config": o.Profile = next; i++; break;
                 case "--model": case "--modello": o.Model = next; i++; break;
+                case "--lang": o.Lang = next; i++; break;
                 case "--vram-libera": case "--vram-free":
                     if (double.TryParse(next?.Replace(',', '.'), System.Globalization.NumberStyles.Float,
                                         System.Globalization.CultureInfo.InvariantCulture, out double g) && g >= 0) o.VramGb = g;
@@ -56,6 +58,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var opts = Options.Parse(args);
+        L.Init(opts.Lang);
         if (opts.MigrateOnly) { AppState.Migrate(); return File.Exists(AppState.PathName) ? 0 : 1; }
         using var mutex = new Mutex(true, opts.InstanceName, out bool first);
         if (!first)
@@ -70,8 +73,10 @@ internal static class Program
         string? root = ServerHost.FindRoot(opts.Root);
         if (root == null)
         {
-            MessageBox.Show("Non trovo la cartella di Strata (quella con Avvia-Strata.ps1). Avvia StrataGUI.exe dalla sua " +
-                            "cartella dist dentro Strata, oppure con --root \"cartella\".", "Strata GUI",
+            MessageBox.Show(L.T("Non trovo la cartella di Strata (quella con Avvia-Strata.ps1). Avvia StrataGUI.exe dalla sua " +
+                                "cartella dist dentro Strata, oppure con --root \"cartella\".",
+                                "The Strata folder (the one with Avvia-Strata.ps1) is not found. Start StrataGUI.exe from its dist " +
+                                "folder inside Strata, or with --root \"folder\"."), "Strata GUI",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
