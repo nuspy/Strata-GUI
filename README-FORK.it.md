@@ -58,6 +58,19 @@ Strata esegue una famiglia di modelli, Qwen3.8-Flash-Next (architettura `qwen4ex
 - **Il Loader** (scheda *Carica modello*): ogni impostazione del motore con il piano di VRAM, RAM e commit e la
   velocità prevista prima di caricare, la calibrazione, il ricaricamento; i **profili di carico**; i **Valori sicuri**
   calcolati per il tuo PC e modello.
+- **Quale scheda contiene cosa.** *Loader*: tutto ciò che si decide al caricamento del modello (il modello, contesto
+  massimo, cache KV e il suo streaming, lettura del prompt, MTP con finestra e min-p, cache degli esperti, thread CPU,
+  slot paralleli, **VRAM da lasciare libera**, RAM n-gram, porta, immagini e proiettore), i profili di carico e il
+  **profilo predefinito** (★, Machine Default, Valori sicuri: i valori di caricamento predefiniti stanno lì), la
+  configurazione guidata, la calibrazione e Carica. *Info > Impostazioni*: le preferenze dell'app: chiave API,
+  tema, lingua, cartella dei modelli, **modello predefinito per il server**, quota di RAM e commit lasciata agli altri
+  programmi, se proporre la configurazione guidata all'avvio, e una scheda *Parametri di caricamento* con cosa gira
+  adesso (per esempio "256K · q4_0 · spec 4 · 6 GB di VRAM liberi"), il profilo che corrisponde e **Apri il Loader**.
+  *Info > Opzioni del server e predefiniti per le API*: le chiavi della configurazione che non sono valori di
+  caricamento (alias, scaricamento dopo inattività, caricamento pigro, silenzio del motore, monitor delle API, apertura
+  del browser) e cosa fa il server per i client API che non lo dicono (campionamento, budget di ragionamento,
+  fit_max_tokens, ragionamento Anthropic, posizione del livello). Campionamento e ragionamento della Chat stanno nel
+  pannello delle impostazioni della Chat; il Monitor mostra soltanto.
 - **La configurazione guidata e Machine Default**: legge il PC (anche quale scheda pilota i monitor), chiede cosa
   lasciare agli altri programmi, calcola ed eventualmente misura i valori e li salva come profilo di carico e preset
   della chat predefiniti.
@@ -217,7 +230,8 @@ with client.messages.stream(model="strata", max_tokens=512, messages=[{"role": "
 
 ## Modelli: la cartella, lo stato, la scelta
 
-La prima volta il Loader chiede la **cartella dei modelli** - dove sono i tuoi GGUF. Propone le cartelle che trova
+La prima volta il Loader chiede la **cartella dei modelli** - dove sono i tuoi GGUF (dopo si cambia in *Info
+> Impostazioni*, dove c'è anche il modello predefinito per il server). Propone le cartelle che trova
 (`~/.lmstudio/models` e `~/.cache/lm-studio/models` di LM Studio, la cache di Hugging Face, `HF_HOME` / `HF_HUB_CACHE`)
 e controlla che esista e si possa leggere. La cartella si scansiona ricorsivamente; si leggono solo le intestazioni dei
 GGUF (mai i pesi) e il risultato resta in cache. I modelli divisi in shard contano come uno. Ogni modello ha uno stato:
@@ -230,7 +244,7 @@ GGUF (mai i pesi) e il risultato resta in cache. I modelli divisi in shard conta
   mancanti, file troncato). I proiettori di immagini (`mmproj`) e le bozze MTP si abbinano al modello della cartella.
 
 **Quale modello serve il server**: `--model` > il modello del profilo indicato con `--config` > il **modello
-predefinito per il server** (*Usa come modello predefinito per il server* nel Loader) > quello della configurazione di
+predefinito per il server** (*Info > Impostazioni > Modello predefinito per il server*) > quello della configurazione di
 base > lo script si ferma e dice come sceglierne uno.
 
 ## Le impostazioni di caricamento, una per una
@@ -309,7 +323,8 @@ avvio finché non c'è un Machine Default; `python -m serve.loader_cli wizard` s
    un monitor secondario* (anche spento, che NVML vede comunque) o *nessun monitor* sulla GPU di calcolo. Molti PC
    pilotano il monitor dalla grafica del processore (qui una Intel UHD 770), e allora la scheda grande non ha quasi
    bisogno di VRAM per lui.
-2. **Cosa lasciare agli altri programmi.** La quota di RAM / commit (15% proposto, 10-50%) e la VRAM da lasciare
+2. **Cosa lasciare agli altri programmi.** La quota di RAM / commit (15% proposto, 10-50%; si cambia poi in
+   *Info > Impostazioni*) e la VRAM da lasciare
    libera: **0,5 GiB, più ~1,5 GiB se la scheda pilota il monitor principale o ~0,4 GiB se pilota solo un monitor
    secondario**. Quello che gli altri programmi usano ora sulla scheda si mostra ma non si somma: gli esperti
    prendono solo la VRAM libera al momento del caricamento.

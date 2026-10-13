@@ -1,6 +1,8 @@
 // serve/web/loader.js - the Loader tab: the engine settings of the run config, the VRAM / RAM / commit they need next
 // to what this PC has (the owner's rule: 15% of the RAM and of the commit limit stay free), the speed they should
-// give, saved load profiles, and the reload. Also the "Reload with other settings" card in About.
+// give, saved load profiles and the default one, the wizard, and the reload. Every value decided when the model loads
+// is here only; About > Settings shows what runs now ("Loading parameters", with a button that opens this tab on the
+// profile it matches) and holds the app's own choices (models folder, default server model, the share left free).
 // The plan and the speed model are computed by the server (serve/loader.py): this file only shows them.
 "use strict";
 
@@ -68,9 +70,8 @@ function buildLoader() {
       <div id="ld-mod-sel" class="ld-mod__sel" aria-live="polite"></div>
       <div class="ld-mod__actions">
         <button type="button" class="st-btn st-btn--secondary" id="ld-mod-open" aria-expanded="false" aria-controls="ld-mod-list-wrap">${esc(t("md.choose"))}</button>
-        <button type="button" class="st-btn st-btn--secondary" id="ld-mod-default">${esc(t("md.default"))}</button>
         <button type="button" class="st-btn st-btn--secondary" id="ld-mod-rescan">${esc(t("md.rescan"))}</button>
-        <button type="button" class="st-btn st-btn--secondary" id="ld-mod-dirbtn">${esc(t("md.dir.change"))}</button>
+        <button type="button" class="st-btn st-btn--secondary" id="ld-mod-dirbtn">${esc(t("md.dir.insettings"))}</button>
       </div>
       <p class="muted small" id="ld-mod-defnote"></p>
       <div id="ld-mod-list-wrap" class="ld-mod__wrap" hidden>
@@ -250,9 +251,8 @@ function buildLoader() {
   $("ld-dir").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveDir($("ld-dir").value, $("ld-dir-err")); } });
   $("ld-mod-open").onclick = () => toggleModelList();
   $("ld-mod-rescan").onclick = () => modelsAction({action: "rescan"}, t("md.rescanned"));
-  $("ld-mod-dirbtn").onclick = () => showDirPrompt(true);
+  $("ld-mod-dirbtn").onclick = () => openSettings("set-dir");
   $("ld-dir-cancel").onclick = hideDirPrompt;
-  $("ld-mod-default").onclick = setDefaultModel;
   $("ld-prep-cancel").onclick = () => modelsAction({action: "cancel"}, t("md.prep.cancelling"));
   // the native folder picker (the app only)
   $("ld-dir-browse").onclick = () => window.chrome.webview.postMessage({type: "pickFolder", initial: $("ld-dir").value.trim()});
@@ -437,7 +437,6 @@ function setVram(gb, from) {
   $("ld-vram_reserve_mib").value = String(mib);
   if (from !== "slider") $("ld-vram_slider").value = String(gb);
   if (from !== "num") $("ld-vram_gb").value = String(Math.round(gb * 100) / 100);
-  if (from !== "qr" && $("qr-vram")) { $("qr-vram").value = String(gb); $("qr-vram-out").textContent = `${fmt(gb, 2)} GB`; }
   onFormInput();
 }
 
@@ -470,7 +469,6 @@ function writeForm(f) {
   $("ld-vram_reserve_mib").value = f.vram_reserve_mib;
   $("ld-vram_gb").value = String(Math.round((f.vram_reserve_mib / 1024) * 100) / 100);
   $("ld-vram_slider").value = String(f.vram_reserve_mib / 1024);
-  if ($("qr-vram")) { $("qr-vram").value = String(f.vram_reserve_mib / 1024); $("qr-vram-out").textContent = `${fmt(f.vram_reserve_mib / 1024, 2)} GB`; }
   LD.model = f.model || LD.model || "";
   const ple = String(f.ple_ram || "off").toLowerCase();
   const sized = !["off", "auto", "full"].includes(ple);
@@ -605,7 +603,7 @@ function renderPrediction(p) {
   $("ld-notes").innerHTML = sp.notes.map((x) => `<li>${esc(tr(x))}</li>`).join("");
   renderVram(p);
   renderWhy();
-  renderQuick();
+  renderRunning();
 }
 
 // the VRAM left free, live: what it leaves to the experts, how many of the model's experts fit, the hit rate, the
@@ -634,8 +632,6 @@ function renderVram(p) {
   const procs = p.gpu_processes || [];
   $("ld-gpu-procs").textContent = procs.length ? t("vr.procs", {list: procs.slice(0, 6).map((x) => x.mib ? `${x.name} (${fmt(x.mib)} MiB)` : x.name).join(", ")}) :
     p.gpu_processes === null ? t("vr.procs.unknown") : "";
-  const q = $("qr-vram-live");
-  if (q) q.innerHTML = vramLive(p);
 }
 
 function renderWhy() {
@@ -749,7 +745,8 @@ function profileSummary(p) {
 }
 function selectProfileOption(id) {
   LD.selected = id;
-  for (const s of [$("ld-profile"), $("qr-profile")]) if (s && [...s.options].some((o) => o.value === id)) s.value = id;
+  const s = $("ld-profile");
+  if (s && [...s.options].some((o) => o.value === id)) s.value = id;
   const p = LD.profiles.find((x) => x.id === id);
   $("ld-p-rename").disabled = $("ld-p-delete").disabled = !p || !!p.builtin;
   $("ld-p-default").disabled = !p || id === LD.defaultId;
@@ -769,8 +766,8 @@ async function loadProfiles() {
   } catch (e) { LD.profiles = []; }
   renderMachine();
   fillProfileSelect($("ld-profile"));
-  fillProfileSelect($("qr-profile"));
   selectProfileOption(LD.selected === null ? "" : LD.selected);
+  renderRunning();
 }
 function pickProfile(id) {
   const p = LD.profiles.find((x) => x.id === id);
@@ -785,7 +782,7 @@ async function profileAction(body, ok) {
     const r = await ldFetch("loader/profiles", body);
     LD.profiles = r.items; LD.defaultId = r.default;
     renderMachine();
-    fillProfileSelect($("ld-profile")); fillProfileSelect($("qr-profile"));
+    fillProfileSelect($("ld-profile"));
     toast("success", ok, "", 3000);
     return r;
   } catch (e) { toast("error", t("ld.p.failed"), e.message, 8000); return null; }
@@ -895,6 +892,13 @@ function renderModels(m) {
     $("set-dir-sugg").innerHTML = (m.suggestions || []).map((s) => `<button type="button" class="chip-btn ld-sugg" data-dir="${esc(s.path)}">${esc(s.path)}</button>`).join("");
     for (const b of $("set-dir-sugg").querySelectorAll("[data-dir]")) b.onclick = () => { $("set-dir").value = b.dataset.dir; };
     $("set-defmodel").textContent = m.default_model ? t("md.defis", {n: modelLabel(m.default_model)}) : t("md.defnone");
+    const sel = $("set-defmodel-sel"), dm = (m.default_model || "").toLowerCase();
+    const ready = (m.models || []).filter((r) => r.status !== "incompatible");
+    const known = !dm || ready.some((r) => r.id.toLowerCase() === dm);
+    sel.innerHTML = (dm ? "" : `<option value="">${esc(t("set.defmodel.none"))}</option>`) +
+      (known ? "" : `<option value="${esc(m.default_model)}">${esc(modelLabel(m.default_model))}</option>`) +
+      ready.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}${r.status === "prepare" ? ` (${esc(t("md.s.prepare"))})` : ""}</option>`).join("");
+    sel.value = dm ? ((ready.find((r) => r.id.toLowerCase() === dm) || {}).id || m.default_model) : "";
   }
 }
 function currentModelRec() {
@@ -918,7 +922,6 @@ function renderModelSel() {
     for (const b of box.querySelectorAll("[data-prep]")) b.onclick = () => prepareModel(b.dataset.prep);
   }
   const dm = LD.models && LD.models.default_model;
-  $("ld-mod-default").disabled = !r || r.status === "incompatible" || (dm && dm.toLowerCase() === r.id.toLowerCase());
   $("ld-mod-defnote").textContent = dm ? t("md.defis", {n: modelLabel(dm)}) : t("md.defnone");
 }
 function toggleModelList(open) {
@@ -975,8 +978,8 @@ async function modelsAction(body, ok) {
     return r;
   } catch (e) { toast("error", t("ld.p.failed"), e.message, 9000); return null; }
 }
-async function setDefaultModel() {
-  const r = currentModelRec();
+async function setDefaultModel(id) {
+  const r = ((LD.models && LD.models.models) || []).find((x) => x.id === id);
   if (r) await modelsAction({action: "set_default_model", id: r.id}, t("md.default.done", {n: r.name}));
 }
 async function prepareModel(id) {
@@ -1040,37 +1043,100 @@ async function loadLoader() {
   // the app proposes the configuration wizard once while no "Machine Default" exists (and the models folder is set)
   let offered = false;
   try { offered = sessionStorage.getItem("strata.wizOffered") === "1"; sessionStorage.setItem("strata.wizOffered", "1"); } catch (e) { /* none */ }
+  if (!wizardOffered()) offered = true;                // About > Settings: "Offer the configuration wizard at start" off
   if (IN_APP && !offered && !LD.profiles.some((p) => p.id === MACHINE_ID) && v.models && v.models.dir_ok && $("ld-wiz").hidden) openWizard();
 }
 
-// ------------------------------------------------------------------ About: reload with other settings
-async function renderQuick() {
-  const box = $("qr-card");
-  if (!box || !LD.view) return;
-  box.hidden = false;
-  if (!$("qr-profile").options.length) { fillProfileSelect($("qr-profile")); selectProfileOption(LD.selected || ""); }
-  const p = LD.pred && LD.pred.plan, s = LD.pred && LD.pred.speed;
-  $("qr-summary").textContent = p ? t("qr.summary", {
-    vram: gib(p.vram.needed_mib), ram: gib(p.ram.needed_mib), commit: gib(p.commit.needed_mib),
-    tps: s && s.decode ? fmt(s.decode) : "–", fit: p.fits ? t("ld.fits") : t("ld.nofit")}) : "";
-  $("qr-why").textContent = p && !p.fits ? p.problems.map(tr).join(" · ") : "";
-  $("qr-apply").disabled = !p || !p.fits || (LD.job && ["saving", "unloading", "loading", "calibrating"].includes(LD.job.phase));
+// ------------------------------------------------------------------ About > Settings
+// What runs now and the load profile it matches ("Open the Loader" opens the Loader on it; the form already holds the
+// run config's values), the models folder, the default server model, the share of RAM and commit left free, and
+// whether the configuration wizard is offered at start.  No loading value is edited here: the Loader has them all.
+const FORM_KEYS = ["max_context", "kv", "kv_resident", "prefill", "mtp", "spec", "spec_min_p", "expert_cache", "pool_workers",
+                   "parallel", "vram_reserve_mib", "ple_ram", "port", "vision"];
+function sameForm(a, b) {
+  const v = (f, k) => {
+    const x = f[k];
+    if (k === "kv_resident" || k === "pool_workers") return String(x || 0);
+    if (k === "parallel") return String(x || 1);
+    if (k === "mtp" || k === "vision") return String(!!x);
+    return String(x ?? "").toLowerCase();
+  };
+  return FORM_KEYS.every((k) => (!a.mtp && (k === "spec" || k === "spec_min_p")) || v(a, k) === v(b, k)) &&
+    (!a.model || !b.model || a.model.toLowerCase() === b.model.toLowerCase());
+}
+function runningProfile() {
+  const f = LD.view && LD.view.form;
+  if (!f) return null;
+  const list = [...LD.profiles].sort((a, b) => (b.id === LD.defaultId) - (a.id === LD.defaultId));
+  return list.find((p) => p.data && p.data.form && sameForm({...f, ...p.data.form, model: p.data.form.model || f.model}, f) &&
+                          sameForm(f, {...f, ...p.data.form, model: p.data.form.model || f.model})) || null;
+}
+function renderRunning() {
+  const run = $("set-run");
+  if (!run || !LD.view) return;
+  const f = LD.view.form || LD.view.safe_defaults || {};
+  const parts = [modelLabel(f.model) || LD.view.model, f.max_context ? ctxLabel(f.max_context) : null, f.kv,
+                 f.mtp ? `spec ${f.spec}` : t("ld.nomtp"), (f.parallel || 1) > 1 ? t("set.load.slots", {n: f.parallel}) : null,
+                 f.vram_reserve_mib != null ? t("set.load.free", {g: fmt(f.vram_reserve_mib / 1024, f.vram_reserve_mib % 1024 ? 2 : 0)}) : null].filter(Boolean).join(" · ");
+  run.textContent = LD.view.loaded ? t("set.load.running", {v: parts}) : t("set.load.next", {v: parts});
+  const p = runningProfile();
+  $("set-run-prof").textContent = (p ? t("set.load.profile", {n: p.name + (p.id === LD.defaultId ? ` (★ ${t("ld.p.def")})` : "")}) : t("set.load.custom")) +
+    (LD.view.file ? ` · ${t("set.load.file", {f: LD.view.file})}` : "");
+}
+function openSettings(focusId) {
+  showTab("about");
+  const el = $(focusId);
+  if (el) { el.scrollIntoView({block: "center"}); el.focus(); }
+}
+function openLoaderOnRunning() {
+  const p = runningProfile();
+  showTab("loader");
+  if (p) selectProfileOption(p.id);
+  if ($("ld-profile")) $("ld-profile").focus();
+}
+function wizardOffered() {
+  try { return localStorage.getItem("strata.wizard.skip") !== "1"; } catch (e) { return true; }
+}
+async function loadPrefs() {
+  try {
+    const p = await ldFetch("prefs");
+    const s = p.free_share || {}, el = $("set-share");
+    el.min = String(Math.round((s.min ?? 0.1) * 100)); el.max = String(Math.round((s.max ?? 0.5) * 100));
+    el.placeholder = String(Math.round((s.default ?? 0.15) * 100));
+    if (document.activeElement !== el) el.value = String(Math.round((s.value ?? s.default ?? 0.15) * 100));
+  } catch (e) { /* an older server: the field stays empty */ }
+}
+async function saveShare() {
+  const el = $("set-share"), out = $("set-share-msg"), n = Number(el.value);
+  el.removeAttribute("aria-invalid");
+  out.dataset.tone = "";
+  if (el.value.trim() === "" || !Number.isFinite(n) || n < Number(el.min) || n > Number(el.max)) {
+    el.setAttribute("aria-invalid", "true");
+    out.textContent = t("set.share.bad", {a: el.min, b: el.max}); out.dataset.tone = "danger";
+    el.focus();
+    return;
+  }
+  try {
+    const p = await ldFetch("prefs", {free_share: n / 100});
+    out.textContent = t("set.share.saved", {p: fmt(p.free_share.value * 100, 0)}); out.dataset.tone = "ok";
+    if (LD.built && LD.view) predict(readForm());          // the Loader's plan keeps the new share free
+  } catch (e) { out.textContent = e.message; out.dataset.tone = "danger"; }
 }
 function initQuick() {
-  if ($("set-dir-save")) {
-    $("set-dir-save").onclick = async () => { if (!LD.built) buildLoader(); await saveDir($("set-dir").value, $("set-dir-err")); };
-  }
-  if ($("qr-vram")) {
-    $("qr-vram").addEventListener("input", () => {
-      if (!LD.built) return;
-      const gb = Number($("qr-vram").value);
-      $("qr-vram-out").textContent = `${fmt(gb, 2)} GB`;
-      selectProfileOption("");
-      setVram(gb, "qr");
-    });
-  }
-  if (!$("qr-card")) return;
-  $("qr-profile").onchange = () => pickProfile($("qr-profile").value);
-  $("qr-apply").onclick = () => applyForm(readForm(), $("qr-why"));
-  $("qr-edit").onclick = () => showTab("loader");
+  if (!$("set-card")) return;
+  $("set-dir-save").onclick = async () => { if (!LD.built) buildLoader(); await saveDir($("set-dir").value, $("set-dir-err")); };
+  $("set-dir-browse").hidden = !IN_APP;
+  // the app answers with a "folder" message, which saves the folder (as the Loader's Browse… does)
+  $("set-dir-browse").onclick = () => { if (!LD.built) buildLoader(); window.chrome.webview.postMessage({type: "pickFolder", initial: $("set-dir").value.trim()}); };
+  $("set-defmodel-sel").onchange = () => { if ($("set-defmodel-sel").value) setDefaultModel($("set-defmodel-sel").value); };
+  $("set-share-save").onclick = saveShare;
+  $("set-share").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveShare(); } });
+  const wiz = $("set-wizard");
+  wiz.setAttribute("aria-checked", String(wizardOffered()));
+  wiz.onclick = () => {
+    const on = wiz.getAttribute("aria-checked") !== "true";
+    wiz.setAttribute("aria-checked", String(on));
+    try { localStorage.setItem("strata.wizard.skip", on ? "0" : "1"); } catch (e) { /* asked again next time */ }
+  };
+  $("set-open-loader").onclick = openLoaderOnRunning;
 }

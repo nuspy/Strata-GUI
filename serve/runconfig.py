@@ -15,31 +15,55 @@ import re
 import shutil
 from pathlib import Path
 
-# (key, kind, help).  kind: "bool", "int>=0", "num>=0", ("enum", values), "names", or ("sampling", check) for a key
-# of the "sampling" block, ("arg", flag) for an engine option kept in "args".
+# (key, kind, help, Italian help, group).  kind: "bool", "int>=0", "num>=0", ("enum", values), "names", or
+# ("sampling", check) for a key of the "sampling" block, ("arg", flag) for an engine option kept in "args".
+# group: "api" - what the server does for API clients that do not say it themselves (the page's "API defaults");
+# "server" - the server's own options; "loading" - a value decided when the model loads: the page sets it in the
+# Loader only (its profiles and plan), and /config keeps it for scripts.
 EDITABLE = [
     ("sampling.temperature", ("sampling", "num>=0"),
-     "Default temperature for requests that send none (0 = greedy, the default without a sampling block)"),
-    ("sampling.top_p", ("sampling", "0<x<=1"), "Default top_p for requests that send none"),
-    ("sampling.top_k", ("sampling", "1..64"), "Default top_k for requests that send none (1-64)"),
-    ("sampling.min_p", ("sampling", "0<=x<=1"), "Default min_p for requests that send none"),
-    ("reasoning_budget_tokens", "int>=0", "Cap the thinking of every request at this many tokens (0 or empty: no cap)"),
-    ("fit_max_tokens", "bool", "Shorten a max_tokens that does not fit the context instead of answering 400"),
+     "Default temperature for requests that send none (0 = greedy, the default without a sampling block)",
+     "Temperatura predefinita per le richieste che non la mandano (0 = greedy, il valore senza un blocco sampling)", "api"),
+    ("sampling.top_p", ("sampling", "0<x<=1"), "Default top_p for requests that send none",
+     "top_p predefinito per le richieste che non lo mandano", "api"),
+    ("sampling.top_k", ("sampling", "1..64"), "Default top_k for requests that send none (1-64)",
+     "top_k predefinito per le richieste che non lo mandano (1-64)", "api"),
+    ("sampling.min_p", ("sampling", "0<=x<=1"), "Default min_p for requests that send none",
+     "min_p predefinito per le richieste che non lo mandano", "api"),
+    ("reasoning_budget_tokens", "int>=0", "Cap the thinking of every request at this many tokens (0 or empty: no cap)",
+     "Limita il ragionamento di ogni richiesta a questi token (0 o vuoto: nessun limite)", "api"),
+    ("fit_max_tokens", "bool", "Shorten a max_tokens that does not fit the context instead of answering 400",
+     "Accorcia un max_tokens che non entra nel contesto invece di rispondere 400", "api"),
     ("anthropic_thinking", ("enum", ["model", "on_request"]),
-     "Anthropic requests that do not ask for thinking: think as the model does (model) or not (on_request)"),
+     "Anthropic requests that do not ask for thinking: think as the model does (model) or not (on_request)",
+     "Richieste Anthropic che non chiedono il ragionamento: ragiona come fa il modello (model) o no (on_request)", "api"),
     ("effort_position", ("enum", ["start", "end"]),
-     "Where a non-default reasoning effort goes: start (the default) or end (keeps the cache when it changes)"),
-    ("aliases", "names", "Other model names the server lists and answers to (comma-separated)"),
-    ("idle_unload_s", "num>=0", "Unload the model after this many seconds without requests (0 or empty: never)"),
-    ("lazy_load", "bool", "Start without loading the model; the first request loads it (text only)"),
-    ("engine_silence_s", "num>=0", "End a request when the engine says nothing for this long (default 300 s, 0 = wait)"),
-    ("api_monitor", "bool", "Keep the last 100 requests' prompts and answers in memory for /api-monitor"),
-    ("open_browser", "bool", "Open the chat page in the browser when the model is ready"),
+     "Where a non-default reasoning effort goes: start (the default) or end (keeps the cache when it changes)",
+     "Dove va un livello di ragionamento non predefinito: start (il predefinito) o end (tiene la cache quando cambia)",
+     "api"),
+    ("aliases", "names", "Other model names the server lists and answers to (comma-separated)",
+     "Altri nomi del modello che il server elenca e a cui risponde (separati da virgole)", "server"),
+    ("idle_unload_s", "num>=0", "Unload the model after this many seconds without requests (0 or empty: never)",
+     "Scarica il modello dopo questi secondi senza richieste (0 o vuoto: mai)", "server"),
+    ("lazy_load", "bool", "Start without loading the model; the first request loads it (text only)",
+     "Parti senza caricare il modello; lo carica la prima richiesta (solo testo)", "server"),
+    ("engine_silence_s", "num>=0", "End a request when the engine says nothing for this long (default 300 s, 0 = wait)",
+     "Chiudi una richiesta quando il motore tace per tanto così (predefinito 300 s, 0 = aspetta)", "server"),
+    ("api_monitor", "bool", "Keep the last 100 requests' prompts and answers in memory for /api-monitor",
+     "Tieni in memoria prompt e risposte delle ultime 100 richieste per /api-monitor", "server"),
+    ("open_browser", "bool", "Open the chat page in the browser when the model is ready",
+     "Apri la pagina della chat nel browser quando il modello è pronto", "server"),
     ("vram_reserve_mib", ("arg", "--vram-reserve-mib"),
-     "VRAM in MiB the engine leaves free for other programs (engine default 700)"),
+     "VRAM in MiB the engine leaves free for other programs (engine default 700); set it in the Loader",
+     "VRAM in MiB che il motore lascia libera agli altri programmi (predefinito del motore 700); si imposta nel Loader",
+     "loading"),
     ("ple_ram", "ple_ram",
-     "RAM in front of the n-gram table's SSD reads: off, auto (what the PC can spare), full, or a size such as 8GiB"),
+     "RAM in front of the n-gram table's SSD reads: off, auto (what the PC can spare), full, or a size such as 8GiB; "
+     "set it in the Loader",
+     "RAM davanti alle letture della tabella n-gram dal SSD: off, auto (quella che il PC può dare), full, o una "
+     "dimensione come 8GiB; si imposta nel Loader", "loading"),
 ]
+GROUPS = ("api", "server", "loading")
 # --ple-ram's values (the engine's parse_ple_ram): off, auto, full, or a size in GiB (or MiB) - "8GiB", "0.5GiB", "8"
 PLE_RAM_RE = re.compile(r"(off|auto|full|\d+(\.\d+)?\s*(gib|gb|g|mib|mb|m)?)", re.IGNORECASE)
 
@@ -54,7 +78,7 @@ def ple_ram_value(v) -> str | None:
     if isinstance(v, str) and PLE_RAM_RE.fullmatch(v.strip()):
         return v.strip()
     return None
-SPEC = {k: kind for k, kind, _ in EDITABLE}
+SPEC = {k: kind for k, kind, *_ in EDITABLE}
 
 
 def _arg(cfg: dict, flag: str):
@@ -76,11 +100,12 @@ def value_of(cfg: dict, key: str):
 
 
 def view(cfg: dict, path: str | Path) -> dict:
-    """GET /config: the editable keys with their values (None: not set, the default applies)."""
+    """GET /config: the editable keys with their values (None: not set, the default applies), their help in English
+    and Italian and their group (the page shows "api" and "server"; "loading" is the Loader's)."""
     out = []
-    for key, kind, help_ in EDITABLE:
+    for key, kind, help_, help_it, group in EDITABLE:
         k = kind[0] if isinstance(kind, tuple) else kind
-        out.append({"key": key, "value": value_of(cfg, key), "help": help_,
+        out.append({"key": key, "value": value_of(cfg, key), "help": help_, "help_it": help_it, "group": group,
                     "kind": "number" if k in ("sampling", "arg", "int>=0", "num>=0") else "text" if k == "ple_ram" else k,
                     **({"choices": kind[1]} if k == "enum" else {})})
     return {"file": Path(path).name, "keys": out,

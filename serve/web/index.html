@@ -173,14 +173,14 @@
         <p class="muted">Any OpenAI- or Anthropic-compatible client works with these addresses.</p>
         <dl class="facts" id="facts-api"></dl>
       </div>
-      <div class="st-card">
-        <span class="card-title">Settings</span>
+      <div class="st-card set-card" id="set-card">
+        <span class="card-title" data-i18n="set.title">Settings</span>
         <div class="st-field">
-          <label class="st-label" for="api-key">API key <output>only if the server was started with one</output></label>
-          <input class="st-input" id="api-key" type="password" autocomplete="off" placeholder="Not needed">
+          <label class="st-label" for="api-key"><span data-i18n="set.key">API key</span> <output data-i18n="set.key.note">only if the server was started with one</output></label>
+          <input class="st-input" id="api-key" type="password" autocomplete="off" data-i18n-ph="set.key.ph" placeholder="Not needed">
         </div>
-        <div class="toggle-row"><span>Dark theme</span>
-          <button class="st-toggle" id="dark-toggle" role="switch" aria-checked="false" aria-label="Dark theme"></button></div>
+        <div class="toggle-row"><span data-i18n="set.dark">Dark theme</span>
+          <button class="st-toggle" id="dark-toggle" role="switch" aria-checked="false" data-i18n-label="set.dark" aria-label="Dark theme"></button></div>
         <div class="st-field">
           <label class="st-label" for="lang-select"><span data-i18n="lang">Language</span></label>
           <select class="st-input" id="lang-select">
@@ -192,37 +192,43 @@
           <input class="st-input" id="set-dir" type="text" autocomplete="off" spellcheck="false" aria-describedby="set-dir-err">
           <span class="ld-err" id="set-dir-err" role="alert"></span>
           <div class="ld-chips" id="set-dir-sugg" role="group" data-i18n-label="md.sugg"></div>
-          <div class="qr-actions"><button class="st-btn st-btn--secondary" id="set-dir-save" type="button" data-i18n="md.dir.save">Use this folder</button></div>
+          <div class="qr-actions"><button class="st-btn st-btn--secondary" id="set-dir-browse" type="button" data-i18n="md.dir.browse" hidden>Browse…</button>
+            <button class="st-btn st-btn--secondary" id="set-dir-save" type="button" data-i18n="md.dir.save">Use this folder</button></div>
+        </div>
+        <div class="st-field">
+          <label class="st-label" for="set-defmodel-sel"><span data-i18n="set.defmodel">Default server model</span></label>
+          <select class="st-input" id="set-defmodel-sel" aria-describedby="set-defmodel"></select>
           <p class="muted small" id="set-defmodel"></p>
         </div>
-        <p class="muted small">Chats, settings and the key are kept in this browser only.
+        <div class="st-field">
+          <label class="st-label" for="set-share"><span data-i18n="set.share">RAM and commit left free for other programs (%)</span></label>
+          <div class="set-inline"><input class="st-input" id="set-share" type="number" inputmode="numeric" min="10" max="50" step="1" aria-describedby="set-share-h set-share-msg">
+            <button class="st-btn st-btn--secondary" id="set-share-save" type="button" data-i18n="set.share.save">Save</button></div>
+          <span class="muted small" id="set-share-h" data-i18n="set.share.help"></span>
+          <span class="small" id="set-share-msg" role="status" aria-live="polite"></span>
+        </div>
+        <div class="toggle-row"><span><span data-i18n="set.wizard">Offer the configuration wizard at start</span><br><span class="muted small" data-i18n="set.wizard.help"></span></span>
+          <button class="st-toggle" id="set-wizard" role="switch" aria-checked="true" data-i18n-label="set.wizard" aria-label="Offer the configuration wizard at start"></button></div>
+        <p class="muted small"><span data-i18n="set.kept">Chats, the API key and the theme are kept in this browser only; the language, the models folder, the default model and the share left free are this PC's.</span>
           <a href="https://github.com/Niko1221/Strata" target="_blank" rel="noopener noreferrer">Strata on GitHub</a> (Strata GUI is a fork of it)</p>
       </div>
-      <div class="st-card qr-card" id="qr-card" hidden>
-        <span class="card-title" data-i18n="qr.title">Reload with other settings</span>
-        <p class="muted small" data-i18n="qr.text"></p>
-        <div class="st-field">
-          <label class="st-label" for="qr-profile"><span data-i18n="ld.profile">Load profile</span></label>
-          <select class="st-input" id="qr-profile"></select>
-        </div>
-        <div class="st-field">
-          <label class="st-label" for="qr-vram"><span data-i18n="vr.title">VRAM to leave free</span><output id="qr-vram-out"></output></label>
-          <input class="st-slider" type="range" id="qr-vram" min="0.5" max="16" step="0.25">
-          <dl class="ld-vram__live" id="qr-vram-live"></dl>
-        </div>
-        <p class="qr-summary" id="qr-summary" role="status" aria-live="polite"></p>
-        <p class="ld-why" id="qr-why" data-tone="danger"></p>
-        <div class="cfg-actions qr-actions">
-          <button class="st-btn st-btn--primary" id="qr-apply" type="button" data-i18n="qr.apply">Reload</button>
-          <button class="st-btn st-btn--secondary" id="qr-edit" type="button" data-i18n="qr.edit">Edit the values in the Loader</button>
-        </div>
+      <div class="st-card set-load" id="set-load">
+        <span class="card-title" data-i18n="set.load.title">Loading parameters</span>
+        <p class="muted" data-i18n="set.load.help"></p>
+        <p class="set-run" id="set-run" role="status" aria-live="polite"></p>
+        <p class="muted small" id="set-run-prof"></p>
+        <div class="qr-actions"><button class="st-btn st-btn--primary" id="set-open-loader" type="button" data-i18n="set.load.open">Open the Loader</button></div>
       </div>
       <div class="st-card cfg-card" id="cfg-card" hidden>
-        <div class="req-head"><span class="card-title">Model settings</span><span class="muted small" id="cfg-file"></span></div>
-        <p class="muted small">Kept in the model's run config for every client. An empty field is the default. They
-          take effect the next time the model starts (close Strata GUI's window and start it again).</p>
+        <div class="req-head"><span class="card-title" data-i18n="cfg.title">Server options and API defaults</span><span class="muted small" id="cfg-file"></span></div>
+        <p class="muted small" data-i18n="cfg.note">Kept in the model's run config for every client. An empty field is the default. They take effect the next time the model starts (close Strata GUI's window and start it again).</p>
+        <h3 class="cfg-h" data-i18n="cfg.server">Server options</h3>
+        <form class="cfg-form" id="cfg-form-server"></form>
+        <h3 class="cfg-h" data-i18n="cfg.api">API defaults</h3>
+        <p class="muted small" data-i18n="cfg.api.note">What the server does for API clients that do not say it themselves. This page's Chat uses its own Chat settings (the Sampling panel).</p>
         <form class="cfg-form" id="cfg-form"></form>
-        <div class="cfg-actions"><button class="st-btn st-btn--primary" id="cfg-save" type="button">Save</button>
+        <p class="muted small" data-i18n="cfg.loading">VRAM to leave free and the n-gram RAM (ple_ram) are loading parameters: they are set in the Loader.</p>
+        <div class="cfg-actions"><button class="st-btn st-btn--primary" id="cfg-save" type="button" data-i18n="cfg.save">Save</button>
           <span class="muted small" id="cfg-msg" role="status"></span></div>
       </div>
     </div>

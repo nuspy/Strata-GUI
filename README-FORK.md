@@ -59,6 +59,17 @@ experts per token, a per-layer n-gram table), on a PC whose graphics card is far
 - **The Loader** (web tab *Loader* / *Carica modello*): every engine setting with its VRAM, RAM and commit plan and
   the predicted speed before anything is loaded, calibration, reload; **load profiles**; **Valori sicuri** computed
   for your PC and model.
+- **Which tab holds what.** *Loader*: everything decided when the model loads (the model, max context, KV cache and
+  its streaming, prompt reading, MTP and its window and min-p, expert cache, CPU workers, parallel slots, **VRAM to
+  leave free**, the n-gram RAM, port, images and projector), the load profiles and the **default profile** (★, Machine
+  Default, Valori sicuri: the default loading values live there), the wizard, calibration and Load. *About >
+  Settings*: the app's own preferences: API key, theme, language, the models folder, the **default server model**,
+  the share of RAM and commit left to other programs, whether the wizard is offered at start, and a *Loading
+  parameters* card with what runs now (for example "256K · q4_0 · spec 4 · 6 GB VRAM free"), the profile it matches
+  and **Open the Loader**. *About > Server options and API defaults*: run-config keys that are not loading values
+  (aliases, idle unload, lazy load, engine silence, API monitor, open browser) and what the server does for API
+  clients that send none (sampling, reasoning budget, fit_max_tokens, Anthropic thinking, effort position). The
+  Chat's own sampling and thinking are in the Chat's settings panel; the Monitor only shows.
 - **The configuration wizard and Machine Default**: it reads the PC (including which graphics card drives the
   monitors), asks what to leave to other programs, computes and optionally measures the settings, and saves them as
   the default load profile and Chat preset.
@@ -215,7 +226,8 @@ with client.messages.stream(model="strata", max_tokens=512, messages=[{"role": "
 
 ## Models: the folder, the status, the choice
 
-The first time, the Loader asks for the **models folder** - where your GGUF files are. It suggests the folders it
+The first time, the Loader asks for the **models folder** - where your GGUF files are (later it is changed in *About
+> Settings*, which also holds the default server model). It suggests the folders it
 finds (LM Studio's `~/.lmstudio/models` and `~/.cache/lm-studio/models`, the Hugging Face cache, `HF_HOME` /
 `HF_HUB_CACHE`) and checks that the folder exists and can be read. The folder is scanned recursively; only GGUF
 headers are read (never the weights), and the result is cached. Split models count as one. Each model gets a status:
@@ -228,7 +240,7 @@ headers are read (never the weights), and the result is cached. Split models cou
   shards, a truncated file). Image projectors (`mmproj`) and MTP draft GGUFs are attached to the model in their folder.
 
 **Which model the server serves**: `--model` > the model of the profile named with `--config` > the **default
-server model** (*Use as the default server model* in the Loader) > the base run config's model > the script stops and
+server model** (*About > Settings > Default server model*) > the base run config's model > the script stops and
 says how to choose one.
 
 ## Load settings, one by one
@@ -304,7 +316,8 @@ PC, because the app runs on very different machines:
    NVML's display-active flag. The detection is shown and must be confirmed: *the main monitor*, *only a secondary
    monitor* (also one that is off, which NVML still reports) or *no monitor* on the compute GPU. Many PCs drive the
    monitor from the processor's graphics (an Intel UHD 770 here), so the big card needs almost no VRAM for it.
-2. **What to leave to other programs.** The RAM / commit share (15% proposed, 10-50%) and the VRAM to leave free:
+2. **What to leave to other programs.** The RAM / commit share (15% proposed, 10-50%; changed later in *About >
+   Settings*) and the VRAM to leave free:
    **0.5 GiB, plus ~1.5 GiB when the card drives the main monitor or ~0.4 GiB when it drives only a secondary one**.
    What other programs hold on the card now is shown but not added: the experts take only the VRAM free at the load.
 3. **The model** chosen in the Loader, with the sampling its GGUF recommends.

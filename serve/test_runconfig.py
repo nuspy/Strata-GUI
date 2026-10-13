@@ -76,6 +76,12 @@ class Apply(unittest.TestCase):
         self.assertNotIn("api_key", got)
         self.assertNotIn("mcp_servers", got)
         self.assertEqual(got["ple_ram"]["kind"], "text")
+        # the page's groups: API defaults, the server's options, and the loading values the Loader sets
+        self.assertEqual({k: got[k]["group"] for k in ("sampling.temperature", "reasoning_budget_tokens", "idle_unload_s",
+                                                       "aliases", "vram_reserve_mib", "ple_ram")},
+                         {"sampling.temperature": "api", "reasoning_budget_tokens": "api", "idle_unload_s": "server",
+                          "aliases": "server", "vram_reserve_mib": "loading", "ple_ram": "loading"})
+        self.assertTrue(all(k["help_it"] and k["group"] in runconfig.GROUPS for k in v["keys"]))
 
     def test_ple_ram(self):
         """--ple-ram from the page: off, auto, full or a size; the server passes it to the engine (engine_args)."""
@@ -170,9 +176,36 @@ class Http(unittest.TestCase):
     def test_the_page_has_the_view(self):
         web = ROOT / "serve" / "web"
         html, js = (web / "index.html").read_text(encoding="utf-8"), (web / "app.js").read_text(encoding="utf-8")
-        for el in ("cfg-card", "cfg-form", "cfg-save", "cfg-msg"):
+        for el in ("cfg-card", "cfg-form", "cfg-form-server", "cfg-save", "cfg-msg"):
             self.assertIn(f'id="{el}"', html)
         self.assertIn('fetch("config", {method: "POST", headers: headers(true)', js)
+        self.assertIn('!== "loading"', js)                   # VRAM to leave free and ple_ram: the Loader's only
+
+    def test_about_has_no_loading_parameter(self):
+        """About > Settings: the app's preferences and a way to the Loader; every loading value is in the Loader."""
+        web = ROOT / "serve" / "web"
+        html = (web / "index.html").read_text(encoding="utf-8")
+        about = html[html.index('id="view-about"'):html.index("</main>")]
+        for gone in ('id="qr-card"', 'id="qr-vram"', 'id="qr-profile"', 'id="qr-apply"', 'type="range"'):
+            self.assertNotIn(gone, about)
+        for kept in ('id="set-run"', 'id="set-open-loader"', 'id="set-dir"', 'id="set-defmodel-sel"', 'id="set-share"',
+                     'id="set-wizard"', 'id="lang-select"', 'id="api-key"', 'id="dark-toggle"'):
+            self.assertIn(kept, about)
+        loader_js = (web / "loader.js").read_text(encoding="utf-8")
+        self.assertNotIn("qr-", loader_js)
+        self.assertNotIn('id="ld-mod-default"', loader_js)      # the default server model is chosen in Settings
+        for f in ("max_context", "kv", "kv_resident", "prefill", "mtp", "spec", "spec_min_p", "expert_cache",
+                  "pool_workers", "parallel", "vram_reserve_mib", "ple_ram", "port", "vision", "mmproj"):
+            self.assertIn(f'ld-{f}', loader_js, f)
+        i18n = (web / "i18n.js").read_text(encoding="utf-8")
+        en, it = i18n.index("  en: {"), i18n.index("  it: {")
+        for key in ("set.title", "set.defmodel", "set.share", "set.share.help", "set.share.saved", "set.share.bad",
+                    "set.wizard", "set.wizard.help", "set.kept", "set.load.title", "set.load.help", "set.load.running",
+                    "set.load.next", "set.load.profile", "set.load.custom", "set.load.open", "md.dir.insettings",
+                    "cfg.title", "cfg.server", "cfg.api", "cfg.api.note", "cfg.loading", "cfg.saved"):
+            self.assertIn(f'"{key}":', i18n[en:it], key)
+            self.assertIn(f'"{key}":', i18n[it:], key)
+        self.assertNotIn('"qr.', i18n)
 
 
 if __name__ == "__main__":

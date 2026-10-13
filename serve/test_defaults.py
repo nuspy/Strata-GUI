@@ -238,5 +238,42 @@ class Language(unittest.TestCase):
             httpd.server_close()
             os.environ.pop("STRATA_LANG", None)
 
+    def test_prefs(self):
+        """GET / POST /prefs (About > Settings): the language and the share of RAM and commit every plan keeps free."""
+        tok = ByteTokenizer()
+        svc = Service(MockEngine(tok, "ok"), tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        httpd = serve(svc, port=0)
+        host = f"127.0.0.1:{httpd.server_address[1]}"
+
+        def call(method, body=None):
+            req = urllib.request.Request(f"http://{host}/prefs", method=method,
+                                         headers={"Content-Type": "application/json", "Origin": f"http://{host}"},
+                                         data=None if body is None else json.dumps(body).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code, json.loads(e.read())
+        try:
+            code, v = call("GET")
+            self.assertEqual((code, v["lang"], v["free_share"]["value"]), (200, "en", L.FREE_SHARE_DEFAULT))
+            code, v = call("POST", {"free_share": 0.2})
+            self.assertEqual((code, v["free_share"]["value"], v["saved"]), (200, 0.2, None))   # the language stays
+            self.assertEqual(L.free_share(), 0.2)                        # every plan follows it
+            for bad in (0.9, 0.05, "lots", True):
+                self.assertEqual(call("POST", {"free_share": bad})[0], 400, bad)
+            self.assertEqual(call("POST", {"lang": "fr", "free_share": 0.3})[0], 400)
+            self.assertEqual(L.free_share(), 0.2)                        # one bad value: nothing saved
+            code, v = call("POST", {"lang": "it", "free_share": 0.25})
+            self.assertEqual((code, v["saved"], v["free_share"]["value"]), (200, "it", 0.25))
+            with mock.patch("ipaddress.IPv4Address.is_loopback", new=False):     # another PC: not from there
+                self.assertEqual(call("POST", {"free_share": 0.3})[0], 403)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            os.environ.pop("STRATA_LANG", None)
+
+
 if __name__ == "__main__":
     unittest.main()

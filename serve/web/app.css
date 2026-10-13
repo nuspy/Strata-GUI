@@ -216,7 +216,16 @@ select.st-input { width: 100%; min-width: 0; }
   .st-toggle[aria-checked="true"]::after { transform: translateX(20px); }
   .st-input { height: 48px; }
   .st-textarea { height: auto; }
+  .cfg-form .st-input { height: 48px; }                       /* About > Settings: the run config's fields too */
 }
+/* About and the Loader: 44 px targets with a mouse too (the app's window may be on a touch screen) */
+.cfg-form .st-input { height: 44px; }
+.about .st-btn, #loader-root .st-btn { min-height: 44px; }
+#loader-root .seg button { min-height: 44px; }
+#loader-root .st-slider { height: 44px; }
+.about .facts .st-btn--icon, #loader-root .st-btn--icon { width: 44px; height: 44px; }
+.about .st-toggle::before, #loader-root .st-toggle::before { content: ""; position: absolute; inset: -10px -2px; }
+.about p a { padding: 15px 0; }                               /* inline: a taller target, the same lines */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
@@ -307,8 +316,18 @@ select.st-input { width: 100%; min-width: 0; }
 .ld-safe-list { grid-template-columns: 1fr; gap: 2px; }
 .ld-safe-list dd { margin-bottom: var(--st-s-2); }
 .ld-side .st-collapse > summary { min-height: 44px; }
-.qr-summary { margin: 0; font-size: var(--st-fs-md); font-weight: 600; font-variant-numeric: tabular-nums; }
-.qr-summary:empty { display: none; }
+/* About > Settings: the running line of the Loading parameters card, the share field, the run config's groups */
+.set-run { margin: 0; font: 600 var(--st-fs-md)/1.5 var(--st-font-mono); color: var(--st-ink); overflow-wrap: anywhere; }
+.set-run:empty { display: none; }
+#set-run-prof { overflow-wrap: anywhere; }
+.set-inline { display: flex; flex-wrap: wrap; gap: var(--st-s-2); align-items: center; }
+.set-inline .st-input { width: 120px; flex: none; font-variant-numeric: tabular-nums; }
+.set-inline .st-btn, .qr-actions .st-btn { min-height: 44px; }
+#set-share[aria-invalid="true"] { border-color: var(--st-danger); }
+#set-share-msg:empty { display: none; }
+#set-share-msg[data-tone="danger"] { color: var(--st-danger-text); }
+#set-share-msg[data-tone="ok"] { color: var(--st-ink-soft); }
+.cfg-h { margin: var(--st-s-2) 0 0; font-size: var(--st-fs-sm); font-weight: var(--st-fw-bold); color: var(--st-ink); }
 @media (min-width: 1000px) {
   .ld-grid { grid-template-columns: minmax(0, 1.15fr) minmax(340px, 1fr); }
   .ld-side { position: sticky; top: 0; }

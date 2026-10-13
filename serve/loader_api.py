@@ -523,6 +523,29 @@ def lang_post(req: dict) -> tuple[int, dict]:
     return lang_view()
 
 
+def prefs_view() -> tuple[int, dict]:
+    """GET /prefs: the page's About > Settings preferences: the language (as GET /lang) and the share of the RAM and of
+    the commit limit every plan keeps free (the wizard's answer or the one chosen here, else 15%)."""
+    _, out = lang_view()
+    return 200, {**out, "free_share": {"value": L.free_share(), "default": L.FREE_SHARE_DEFAULT,
+                                       "min": L.FREE_SHARE_MIN, "max": L.FREE_SHARE_MAX}}
+
+
+def prefs_post(req: dict) -> tuple[int, dict]:
+    """POST /prefs {"lang": "it" | "en" | "auto", "free_share": 0.15}: either or both; one bad value changes nothing."""
+    try:
+        share = L.clean_free_share(req["free_share"]) if "free_share" in req else None
+        if "lang" in req:
+            code, body = lang_post(req)
+            if code != 200:
+                return code, body
+        if share is not None:
+            L.save_settings(free_share=share)
+    except L.LoaderError as e:
+        return 400, e.body()
+    return prefs_view()
+
+
 # ------------------------------------------------------------------------------------------------ the chat's context
 def chat_fit(svc, req: dict) -> tuple[int, dict]:
     """POST /chat/fit: the chat's messages fitted to the context by the chosen policy (serve/context_fit.py), counted

@@ -149,7 +149,8 @@ Sizes, downloads and what fits where: [docs/MODELS.md](docs/MODELS.md). To add a
 <sub>The Strata app's <b>Monitor</b> (left) while a coding agent writes the pagoda garden from the video (right)</sub></p>
 
 - **In the browser:** open `http://127.0.0.1:7232`. It has **Chat**, a live **Monitor** of the model and your
-  GPU/CPU/RAM, and **About** with the settings and addresses.
+  GPU/CPU/RAM, the **Loader** with the model and every loading setting (context, KV cache, VRAM to leave free, profiles),
+  and **About** with the app's settings, the server options and the addresses.
 - **Your apps and coding agents:** add an "OpenAI-compatible" provider with the base URL
   **`http://127.0.0.1:7232/v1`**. Any API key and any model name work.
   - Apps that use Anthropic's API: `http://127.0.0.1:7232/v1/messages` (Claude Code:
