@@ -1,5 +1,7 @@
-"""python -m serve.loader_cli <command> - the load profiles for Avvia-Strata.ps1, Ferma-Strata.ps1 and the desktop
-app (desktop/StrataApp).  Every command prints one JSON object on stdout (Italian messages under "*_it" keys).
+"""python -m serve.loader_cli [--lang it|en] <command> - the load profiles for Avvia-Strata.ps1, Ferma-Strata.ps1 and
+the desktop app (desktop/StrataApp).  Every command prints one JSON object on stdout: the messages in English under
+their plain key and in Italian under "*_it"; the language chosen (--lang, STRATA_LANG, the per-user setting, else
+English) names the files and the wizard's `lang`.
 
   profiles
       the saved load profiles (per user: serve/loader.py user_data_dir; "Valori sicuri" built in and computed for this
@@ -366,10 +368,16 @@ def wizard(base: Path, model: str | None, display: str, share, vram_gb: float | 
            "hardware": {k: report[k] for k in ("ram_gb", "commit_limit_gb", "commit_used_frac", "pagefile_gb", "cpu")},
            "answers": {"display": choice, "free_share": share, "vram_reserve_mib": reserve},
            "model": name, "sampling": sampling, "form": form, "chat": chat,
+           "warnings": [f"a Strata server runs with its model loaded ({s['url']}): its VRAM and memory count as other "
+                        f"programs; stop it first (Ferma-Strata.ps1 --port {s['port']}) or pass --vram-libera" for s in busy],
            "warnings_it": [f"un server Strata è acceso con il modello caricato ({s['url']}): la sua VRAM e la sua memoria "
                            "contano come altri programmi; fermalo prima (Ferma-Strata.ps1 --port "
                            f"{s['port']}) o passa --vram-libera" for s in busy],
+           "why": {k: v["en"] for k, v in why.items()}, "problems": [x["en"] for x in p["problems"]],
            "why_it": {k: v["it"] for k, v in why.items()}, "problems_it": [x["it"] for x in p["problems"]],
+           "summary": (f"context {form['max_context']:,} tokens, VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB "
+                       f"({p['vram']['expert_slots']} experts), RAM ~{(p['ram']['needed_mib'] or 0) / 1024:.1f} GiB, commit "
+                       f"~{(p['commit']['needed_mib'] or 0) / 1024:.1f} GiB"),
            "summary_it": (f"contesto {form['max_context']:,} token".replace(",", ".") +
                           f", VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} esperti), "
                           f"RAM ~{(p['ram']['needed_mib'] or 0) / 1024:.1f} GiB, commit "
@@ -483,6 +491,9 @@ def prepare(model: str, dry: bool = False) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m serve.loader_cli", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--lang", choices=["it", "en"],
+                    help="the language of the messages for people (else STRATA_LANG, the per-user setting, English); "
+                         "every message is also in the other language under its *_it / plain key")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("profiles").add_argument("--base")
     r = sub.add_parser("resolve")
@@ -524,6 +535,8 @@ def main(argv=None) -> int:
     pr.add_argument("--model", required=True)
     pr.add_argument("--dry", action="store_true")
     a = ap.parse_args(argv)
+    if a.lang:
+        os.environ["STRATA_LANG"] = a.lang
     if a.cmd == "default-model":
         if a.clear or a.set is not None:
             got, err = M.set_default_model(None if a.clear else a.set)
