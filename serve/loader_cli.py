@@ -22,6 +22,9 @@ app (desktop/StrataApp).  Every command prints one JSON object on stdout (Italia
   running [--ports 7232,7300]
       the Strata servers of this folder that answer: the pid files in logs/ (strata-orca*.pid) and a /health probe on
       their ports, on the given ports and on every profile's port
+  compare --base CFG --running-port N [--profile NAME] [--model MODEL] [--vram-reserve-mib N]
+      the load settings a start would use (as resolve: without --profile the default profile) next to the running
+      server's on port N; exit 0 the same, 5 different (each field listed), 3 not known
   wizard [--base CFG] [--model MODEL] [--display auto|primary|secondary|none] [--free-share 15] [--vram-libera GB]
          [--port N] [--dry] [--force]
       the configuration wizard without a page (agents, scripts): reads this PC (RAM, commit, page file, CPU, GPUs and
@@ -83,6 +86,30 @@ def profiles_doc(base_cfg: dict | None = None, compute: bool = False) -> dict:
                        "vram_reserve_mib": (x.get("data") or {}).get("form", {}).get("vram_reserve_mib"),
                        "summary": summary(x.get("data") or {})} for x in items],
             "default": L.default_id(), "_full": items}
+
+
+def lang() -> str:
+    """The language of the messages for people: STRATA_LANG (the scripts set it), else the per-user setting, else
+    the OS's (serve/loader.py ui_lang)."""
+    return L.ui_lang()
+
+
+FILE_LABELS_EN = (("motore", "engine"), ("modello, shard", "model, shard"), ("tabella PLE", "PLE table"),
+                  ("profilo esperti", "expert profile"), ("bozza MTP", "MTP draft"))
+
+
+def file_labels(files: dict) -> dict:
+    """serve/models.py check_files' labels in the language of the messages."""
+    if lang() == "it":
+        return files
+    out = {}
+    for k, v in files.items():
+        for it, en in FILE_LABELS_EN:
+            if k.startswith(it):
+                k = en + k[len(it):]
+                break
+        out[k] = v
+    return out
 
 
 def model_label(path: str | None) -> str | None:
@@ -266,15 +293,19 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
     out = {"ok": p["fits"], "profile": prof["name"], "profile_id": prof["id"], "port": v["port"],
            "model_source": source, "vram_reserve_mib": v["vram_reserve_mib"],
            "model": new.get("model_name"), "model_file": L.native_model(new),
-           "model_label": model_label(L.native_model(new)), "files": M.check_files(new),
+           "model_label": model_label(L.native_model(new)), "files": file_labels(M.check_files(new)),
            "exe": str(Path(new.get("cwd") or ROOT) / new["exe"]) if new.get("exe") else None,
            "pid_file": str(pid_file(v["port"])),
            "free_share": L.free_share(),
            "problems": [x["en"] for x in p["problems"]], "problems_it": [x["it"] for x in p["problems"]],
-           "warnings_it": [x["it"] for x in p["warnings"]],
+           "warnings": [x["en"] for x in p["warnings"]], "warnings_it": [x["it"] for x in p["warnings"]],
+           "summary": (f"VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} experts), "
+                       f"RAM ~{(p['ram']['needed_mib'] or 0) / 1024:.1f} GiB, commit ~"
+                       f"{(p['commit']['needed_mib'] or 0) / 1024:.1f} GiB"),
            "summary_it": (f"VRAM ~{(p['vram']['needed_mib'] or 0) / 1024:.1f} GiB ({p['vram']['expert_slots']} esperti), "
                           f"RAM ~{(p['ram']['needed_mib'] or 0) / 1024:.1f} GiB, commit ~"
-                          f"{(p['commit']['needed_mib'] or 0) / 1024:.1f} GiB")}
+                          f"{(p['commit']['needed_mib'] or 0) / 1024:.1f} GiB"),
+           "form": v, "builtin": bool(prof.get("builtin"))}
     if not p["fits"] and not write_tight:
         return 2, out
     if check_only:
@@ -356,6 +387,70 @@ def wizard(base: Path, model: str | None, display: str, share, vram_gb: float | 
     return 0, out
 
 
+# The load settings compared when a server already runs (Avvia-Strata.ps1 -server): the model and every field of a
+# load profile but the port (where it listens is not how it loads).  "Valori sicuri" is computed from the memory free
+# now, which the running server holds: its memory-sized fields are not compared.
+COMPARE_FIELDS = ("model", "kv", "max_context", "kv_resident", "prefill", "mtp", "spec", "spec_min_p", "expert_cache",
+                  "vram_reserve_mib", "ple_ram", "pool_workers", "parallel", "conversation_cache_mib", "vision")
+COMPUTED_FIELDS = ("max_context", "vram_reserve_mib", "ple_ram", "pool_workers", "expert_cache")
+FIELD_NAMES = {"model": ("model", "modello"), "kv": ("KV cache format", "formato della cache KV"),
+               "max_context": ("maximum context", "contesto massimo"), "kv_resident": ("KV cells in VRAM", "celle KV in VRAM"),
+               "prefill": ("prompt reading", "lettura del prompt"), "mtp": ("MTP", "MTP"),
+               "spec": ("verify window (spec)", "finestra di verifica (spec)"),
+               "spec_min_p": ("spec-min-p", "spec-min-p"), "expert_cache": ("experts in VRAM", "esperti in VRAM"),
+               "vram_reserve_mib": ("VRAM left free (MiB)", "VRAM lasciata libera (MiB)"),
+               "ple_ram": ("n-gram table in RAM", "tabella n-gram in RAM"), "pool_workers": ("CPU workers", "worker della CPU"),
+               "parallel": ("parallel requests", "richieste in parallelo"),
+               "conversation_cache_mib": ("conversation cache (MiB)", "cache delle conversazioni (MiB)"),
+               "vision": ("images", "immagini")}
+
+
+def _same(field: str, a, b) -> bool:
+    if field == "model":
+        return L.same_path(a, b) or (not a and not b)
+    if field == "ple_ram":
+        return str(a or "off").lower() == str(b or "off").lower()
+    if field == "spec_min_p":
+        return a is not None and b is not None and abs(float(a) - float(b)) < 1e-6
+    if field in ("spec",):
+        return int(a or 0) == int(b or 0)
+    return a == b or (not a and not b and field in ("kv_resident", "pool_workers", "conversation_cache_mib", "vision"))
+
+
+def running_form(port: int, api_key: str = "") -> dict | None:
+    """The load settings a running server uses (GET /loader "running": its engine's arguments)."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/loader",
+                                 headers={"Authorization": f"Bearer {api_key}"} if api_key else {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            j = json.loads(r.read())
+        return j.get("running") if isinstance(j, dict) else None
+    except Exception:  # noqa: BLE001 - an older server, a key we do not have
+        return None
+
+
+def compare(base: Path, profile: str | None, model: str | None, vram_reserve_mib: int | None,
+            running_port: int) -> tuple[int, dict]:
+    """`compare`: the load settings a start would use (resolved as resolve does: no --config = the default profile)
+    next to the running server's.  Exit 0 the same, 5 different (listed), 3 not known (why)."""
+    code, req = resolve(base, profile, None, True, model, vram_reserve_mib)
+    if code not in (0, 2):
+        return 3, {"same": None, "error": req.get("error"), "error_it": req.get("error_it")}
+    cur = running_form(running_port, str((base_config(base) or {}).get("api_key") or ""))
+    if cur is None:
+        return 3, {"same": None, "error": f"the settings of the server on port {running_port} cannot be read",
+                   "error_it": f"non riesco a leggere le impostazioni del server sulla porta {running_port}"}
+    want = req["form"]
+    skipped = list(COMPUTED_FIELDS) if req.get("builtin") else []
+    diffs = [{"field": f, "name": FIELD_NAMES[f][0], "name_it": FIELD_NAMES[f][1],
+              "running": model_label(cur.get(f)) if f == "model" else cur.get(f),
+              "requested": model_label(want.get(f)) if f == "model" else want.get(f)}
+             for f in COMPARE_FIELDS if f not in skipped and not _same(f, cur.get(f), want.get(f))]
+    out = {"same": not diffs, "differences": diffs, "skipped": skipped, "profile": req["profile"],
+           "requested_port": req["port"], "running_port": running_port}
+    return (0 if not diffs else 5), out
+
+
 def prepare(model: str, dry: bool = False) -> int:
     """Avvia-Strata.ps1 -Prepara: the model's preparation (serve/models.py) in this window, its log printed as it
     goes; the last line is a JSON object.  Exit 0 prepared, 1 failed or cancelled, 3 refused (why)."""
@@ -410,6 +505,12 @@ def main(argv=None) -> int:
     dm = sub.add_parser("default-model")
     dm.add_argument("--set")
     dm.add_argument("--clear", action="store_true")
+    cp = sub.add_parser("compare")
+    cp.add_argument("--base", required=True)
+    cp.add_argument("--profile")
+    cp.add_argument("--model")
+    cp.add_argument("--vram-reserve-mib", type=int)
+    cp.add_argument("--running-port", type=int, required=True)
     wz = sub.add_parser("wizard")
     wz.add_argument("--base", default=str(ROOT / "strata-orca-iq3_xxs.json"))
     wz.add_argument("--model")
@@ -434,6 +535,10 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "prepare":
         return prepare(a.model, a.dry)
+    if a.cmd == "compare":
+        code, out = compare(Path(a.base), a.profile, a.model, a.vram_reserve_mib, a.running_port)
+        print(json.dumps(out, ensure_ascii=False))
+        return code
     if a.cmd == "wizard":
         try:
             code, out = wizard(Path(a.base), a.model, a.display, a.free_share, a.vram_libera, a.port, a.dry, a.force)

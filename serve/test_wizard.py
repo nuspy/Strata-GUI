@@ -360,7 +360,7 @@ class ScriptOptions(unittest.TestCase):
     def run_script(self, *args, **env):
         e = {**os.environ, "STRATA_LOADER_DATA": self.tmp.name, "STRATA_ENGINE": "mock", "STRATA_FAKE_OK": "1",
              "STRATA_FAKE_SYSTEM": json.dumps(OWNER_PC), "STRATA_FAKE_GPU": json.dumps([R5090]),
-             "STRATA_FAKE_DISPLAYS": json.dumps(outputs(IGPU, attached=(0,), primary=0)), **env}
+             "STRATA_FAKE_DISPLAYS": json.dumps(outputs(IGPU, attached=(0,), primary=0)), "STRATA_LANG": "it", **env}
         out = subprocess.run([self.pwsh, "-NoProfile", "-File", str(ROOT / "Avvia-Strata.ps1"), *args],
                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=e, timeout=180)
         return out.returncode, out.stdout + out.stderr
@@ -383,6 +383,10 @@ class ScriptOptions(unittest.TestCase):
         code, out = self.run_script("-prova", "--nope")
         self.assertEqual(code, 1)
         self.assertIn("argomento sconosciuto: --nope", out)
+        code, out = self.run_script("-prova", "--nope", STRATA_LANG="en")      # English unless Italian is chosen
+        self.assertIn("unknown option: --nope", out)
+        code, out = self.run_script("-prova", "--port", "7293", "--lang", "en")
+        self.assertIn("dry run done: the app would open", out)
 
     def test_gui_without_the_app_falls_back_to_the_browser(self):
         code, out = self.run_script("-prova", "--port", "7293", STRATA_APP_EXE=str(Path(self.tmp.name) / "none.exe"))

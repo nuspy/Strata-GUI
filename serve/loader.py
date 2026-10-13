@@ -1290,6 +1290,25 @@ def save_settings(**changes) -> dict:
     return s
 
 
+def ui_lang() -> str:
+    """The language for people ("it" or "en"): STRATA_LANG (--lang of the scripts and the app), else the per-user
+    setting "lang" (chosen in the app or the web page), else English - never the OS's (the owner's rule)."""
+    v = (os.environ.get("STRATA_LANG") or "").strip().lower()
+    if v in ("it", "en"):
+        return v
+    s = load_settings().get("lang")
+    return s if s in ("it", "en") else "en"
+
+
+def set_ui_lang(v) -> str | None:
+    """Save the per-user language ("it", "en", or None / "" / "auto": the default, English); what is saved."""
+    v = (v or "").strip().lower() if isinstance(v, str) or v is None else None
+    if v not in ("it", "en", "", "auto"):
+        raise LoaderError("lang", "it, en or auto", "it, en o auto")
+    save_settings(lang=v if v in ("it", "en") else None)
+    return v if v in ("it", "en") else None
+
+
 def clean_free_share(v) -> float:
     """The share of the RAM and of the commit limit to leave free: a number 0.10-0.50 (10-50 also read as percent)."""
     if isinstance(v, str):

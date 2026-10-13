@@ -6,8 +6,7 @@
 the .NET 8 Desktop Runtime and the Edge WebView2 Runtime, which Windows 11 includes. The app is deliberately not named
 `Strata.exe`, so it can never be confused with the engine, which is `strata.exe`. Its icon (`strata.ico`, drawn
 by `desktop\StrataApp\make_icon.py`) is a white "S" on green with a "GUI" badge from 32 px up; the web page's
-favicon is the same "S". An older build named `StrataPannello.exe` is still opened by `Avvia-Strata.ps1` when the
-new one is not built.
+favicon is the same "S".
 
 - **Start.** The app starts the web server **without the model**: `Avvia-Strata.ps1 -perApp` (with `--config`,
   `--model`, `--port`, `--vram-libera` when given to the app) inside a kill-on-close Job Object. In a few seconds it
