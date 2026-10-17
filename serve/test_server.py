@@ -4065,7 +4065,9 @@ class ThinkingBudget(unittest.TestCase):
 
     def test_a_cap_that_the_thinking_would_eat_leaves_room_to_answer(self):
         """0.1.45: max_tokens counts the thinking; a thinking that would fill it gets closed with a quarter left (the
-        agent harness sends max_completion_tokens 8192; the pagoda's thinking took all of it and no answer came)."""
+        agent harness sends max_completion_tokens 8192; the pagoda's thinking took all of it and no answer came).
+        Opt-in in the fork: the config's "answer_room": true."""
+        self.svc.answer_room = True
         self.engine.THOUGHT = "Let me think step by step about two plus two. " * 40    # 1,800 reasoning tokens
         code, b = self.post("/v1/chat/completions", {"model": "m", "max_tokens": 1024,
                                                      "messages": [{"role": "user", "content": "2+2?"}]})
@@ -4076,7 +4078,17 @@ class ThinkingBudget(unittest.TestCase):
         self.assertLess(len(msg["reasoning_content"]), 1024 - 256)
         self.assertEqual(len(self.engine.prompts), 2)              # the wrap-up continuation
 
+    def test_the_answer_room_is_off_unless_the_config_asks(self):
+        """The fork keeps max_tokens (the whole reply) and the thinking budget apart: no room is made on its own."""
+        self.assertFalse(self.svc.answer_room)
+        self.engine.THOUGHT = "Let me think step by step about two plus two. " * 40
+        code, b = self.post("/v1/chat/completions", {"model": "m", "max_tokens": 1024,
+                                                     "messages": [{"role": "user", "content": "2+2?"}]})
+        self.assertEqual(b["choices"][0]["finish_reason"], "length")
+        self.assertEqual(len(self.engine.prompts), 1)              # no wrap-up continuation
+
     def test_the_answer_room_has_its_limits(self):
+        self.svc.answer_room = True
         self.engine.THOUGHT = "Let me think step by step about two plus two. " * 40
         code, b = self.post("/v1/chat/completions", {"model": "m", "max_tokens": 300,        # below the floor: as before
                                                      "messages": [{"role": "user", "content": "2+2?"}]})
