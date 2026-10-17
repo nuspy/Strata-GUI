@@ -4,7 +4,7 @@
 
 const STRINGS = {
   en: {
-    "tab.chat": "Chat", "tab.monitor": "Monitor", "tab.loader": "Loader", "tab.loader.short": "Loader", "tab.about": "About", "tab.logs": "LOGS",
+    "tab.chat": "Chat", "tab.images": "Images", "tab.monitor": "Monitor", "tab.loader": "Loader", "tab.loader.short": "Loader", "tab.about": "About", "tab.logs": "LOGS",
     "lang": "Language", "lang.auto": "Default (English)", copy: "Copy", tokens: "tokens", experts: "experts", auto: "automatic",
     "ld.title": "Load the model", "ld.profile": "Load profile",
     "ld.p.save": "Save as…", "ld.p.default": "Make default", "ld.p.rename": "Rename", "ld.p.delete": "Delete",
@@ -89,7 +89,7 @@ const STRINGS = {
     "cs.active.default": "In use: the default ({n}); it follows the default when that changes.",
     "cs.active.preset": "In use: the preset “{n}”.", "cs.active.custom": "In use: values edited here (not a saved preset).",
     "cs.model.from": "The model recommends: {v} (from its GGUF file). “Model defaults” goes back to them.",
-    "cs.model.none": "The model does not recommend sampling values: Qwen's generic ones are used ({v}).",
+    "cs.model.none": "The model does not recommend sampling values: the model card's are used ({v} with thinking; the server picks the card's other set without).",
     "cs.reset": "Model defaults", "cs.md": "Restore Machine Default", "cs.apply": "Apply",    "cs.p.rename": "Rename", "cs.p.delete": "Delete", "cs.p.export": "Export", "cs.p.import": "Import",
     "cs.p.name": "Name of the preset", "cs.p.saved": "Preset saved", "cs.p.deleted": "Preset deleted", "cs.p.local": "Saved in this browser only (the server did not answer).",
     "cs.minp": "Min-p", "cs.repeat": "Repeat penalty", "cs.presence": "Presence penalty", "cs.frequency": "Frequency penalty",
@@ -156,7 +156,7 @@ const STRINGS = {
     "wz.d.none": "No monitor (the main one is on another card, for example the processor's)",
     "wz.share": "RAM and commit to leave free", "wz.share.h": "15% is the safe rule; never below 10%. The page file never grows, whatever you choose.",
     "wz.sampling": "It recommends: {s} - the Chat preset “Machine Default” starts from these.",
-    "wz.sampling.none": "It declares no sampling values: the Chat uses Qwen's generic ones.",
+    "wz.sampling.none": "It declares no sampling values: the Chat uses the model card's.",
     "wz.experts": "~{g} GiB, {n} experts on the GPU",
     "wz.fits": "It fits: VRAM {v} GiB, RAM {r} GiB, commit {c} GiB.",
     "wz.measure": "Measure now", "wz.measure.h": "Loads the model with these settings and a verify window of 3, 4 and 6 tokens (one load each), checks the memory really used, measures the speed and keeps the fastest. Nothing else should run meanwhile.",
@@ -202,7 +202,7 @@ const STRINGS = {
     "rl.f.repeated": "Repeated",
   },
   it: {
-    "tab.chat": "Chat", "tab.monitor": "Monitor", "tab.loader": "Carica modello", "tab.loader.short": "Carica", "tab.about": "Info", "tab.logs": "LOGS",
+    "tab.chat": "Chat", "tab.images": "Immagini", "tab.monitor": "Monitor", "tab.loader": "Carica modello", "tab.loader.short": "Carica", "tab.about": "Info", "tab.logs": "LOGS",
     "lang": "Lingua", "lang.auto": "Predefinita (inglese)", copy: "Copia", tokens: "token", experts: "esperti", auto: "automatico",
     "ld.title": "Carica il modello", "ld.profile": "Profilo di carico",
     "ld.p.save": "Salva come…", "ld.p.default": "Rendi predefinito", "ld.p.rename": "Rinomina", "ld.p.delete": "Elimina",
@@ -287,7 +287,7 @@ const STRINGS = {
     "cs.active.default": "In uso: il predefinito ({n}); se il predefinito cambia, segue quello nuovo.",
     "cs.active.preset": "In uso: il preset «{n}».", "cs.active.custom": "In uso: valori modificati qui (non un preset salvato).",
     "cs.model.from": "Il modello consiglia: {v} (dal suo file GGUF). «Predefiniti del modello» torna a questi.",
-    "cs.model.none": "Il modello non consiglia valori di campionamento: si usano quelli generici di Qwen ({v}).",
+    "cs.model.none": "Il modello non consiglia valori di campionamento: si usano quelli della scheda del modello ({v} con il ragionamento; senza, il server sceglie l'altro set della scheda).",
     "cs.reset": "Predefiniti del modello", "cs.md": "Ripristina Machine Default", "cs.apply": "Applica",    "cs.p.rename": "Rinomina", "cs.p.delete": "Elimina", "cs.p.export": "Esporta", "cs.p.import": "Importa",
     "cs.p.name": "Nome del preset", "cs.p.saved": "Preset salvato", "cs.p.deleted": "Preset eliminato", "cs.p.local": "Salvato solo in questo browser (il server non ha risposto).",
     "cs.minp": "Min-p", "cs.repeat": "Penalità di ripetizione", "cs.presence": "Penalità di presenza", "cs.frequency": "Penalità di frequenza",
@@ -354,7 +354,7 @@ const STRINGS = {
     "wz.d.none": "Nessun monitor (il principale è su un'altra scheda, per esempio quella del processore)",
     "wz.share": "RAM e commit da lasciare liberi", "wz.share.h": "Il 15% è la regola sicura; mai sotto il 10%. Il file di paging non cresce mai, qualunque cosa scegli.",
     "wz.sampling": "Consiglia: {s} - il preset della chat «Machine Default» parte da questi.",
-    "wz.sampling.none": "Non dichiara valori di campionamento: la chat usa quelli generici di Qwen.",
+    "wz.sampling.none": "Non dichiara valori di campionamento: la chat usa quelli della scheda del modello.",
     "wz.experts": "~{g} GiB, {n} esperti sulla GPU",
     "wz.fits": "Entra: VRAM {v} GiB, RAM {r} GiB, commit {c} GiB.",
     "wz.measure": "Misura adesso", "wz.measure.h": "Carica il modello con questi valori e una finestra di verifica di 3, 4 e 6 token (un caricamento ciascuna), controlla la memoria usata davvero, misura la velocità e tiene il più veloce. Nel frattempo non dovrebbe girare altro.",

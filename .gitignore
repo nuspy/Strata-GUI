@@ -69,3 +69,6 @@ build-vision-cuda12.bat
 /desktop/dist/
 /desktop/StrataApp/bin/
 /desktop/StrataApp/obj/
+
+# local Windows HIP packaging output
+dist-hip/

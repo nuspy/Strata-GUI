@@ -22,8 +22,8 @@ from pathlib import Path
 # Loader only (its profiles and plan), and /config keeps it for scripts.
 EDITABLE = [
     ("sampling.temperature", ("sampling", "num>=0"),
-     "Default temperature for requests that send none (0 = greedy, the default without a sampling block)",
-     "Temperatura predefinita per le richieste che non la mandano (0 = greedy, il valore senza un blocco sampling)", "api"),
+     "Default temperature for requests that send none (0 = greedy; without it the model card's: 1.0 thinking, 0.7 not)",
+     "Temperatura predefinita per le richieste che non la mandano (0 = greedy; senza, quella della scheda del modello: 1.0 con ragionamento, 0.7 senza)", "api"),
     ("sampling.top_p", ("sampling", "0<x<=1"), "Default top_p for requests that send none",
      "top_p predefinito per le richieste che non lo mandano", "api"),
     ("sampling.top_k", ("sampling", "1..64"), "Default top_k for requests that send none (1-64)",

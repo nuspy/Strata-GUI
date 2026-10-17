@@ -196,7 +196,13 @@ def _other_openai(e: dict, local: bool) -> dict:
 
 def listing(svc, local: bool, wait: float = FIRST_WAIT_S) -> list[dict]:
     """Every model, the served one (and its aliases) first, in the OpenAI shape."""
-    return [*served(svc, local), *(_other_openai(e, local) for e in others(svc, wait))]
+    out = [*served(svc, local), *(_other_openai(e, local) for e in others(svc, wait))]
+    images = getattr(svc, "images", None)
+    if images is not None:                            # the image model: POST /v1/images/generations
+        out.append({"id": images.model, "object": "model", "created": STARTED, "owned_by": OWNER,
+                    "display_name": images.model, "status": {"value": "loaded"},
+                    "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]}})
+    return out
 
 
 def openai_list(svc, local: bool) -> dict:

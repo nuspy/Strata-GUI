@@ -323,7 +323,9 @@ Each is a field of the Loader and of a load profile; the plan next to them says 
 
 The Chat drawer (the gear next to the message box). They start from the model's recommended sampling (its GGUF's
 `general.sampling.*`; OrcaRouter IQ3_XXS: temperature 1.0, top-p 0.95, top-k 20); only when a model declares nothing,
-Qwen's generic 0.6 / 0.95 / 20 (the drawer says so). *Model defaults* goes back to them.
+the model card's set (thinking 1.0 / 0.95 / 20; the drawer says so), and then the page sends no sampling at all: the
+server picks the card's set for the request's thinking state (not thinking: 0.7 / 0.8 / 20 with a presence penalty).
+*Model defaults* goes back to them.
 
 | Setting | What it does | Guidance |
 |---|---|---|

@@ -188,8 +188,8 @@ class PageRules(unittest.TestCase):
         self.assertEqual((r["s"]["temperature"], r["sel"]), (0.8, "default"))
         r = self.run_js("custom", [md], "machine-default", orca, {"temperature": 0.33})
         self.assertEqual(r["s"]["temperature"], 0.33)                      # values edited here
-        r = self.run_js("default", [], None, {})                          # the model declares nothing: Qwen's
-        self.assertEqual((r["s"]["temperature"], r["s"]["top_p"], r["s"]["top_k"]), (0.6, 0.95, 20))
+        r = self.run_js("default", [], None, {})                          # the model declares nothing: the card's
+        self.assertEqual((r["s"]["temperature"], r["s"]["top_p"], r["s"]["top_k"]), (1.0, 0.95, 20))
 
 
 class Language(unittest.TestCase):

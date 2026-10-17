@@ -72,11 +72,12 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
 });
 
 let tab = "chat";
-const TABS = ["chat", "monitor", "loader", "about", "logs"];
+const TABS = ["chat", "images", "monitor", "loader", "about", "logs"];   // "images" is hidden until the server has an image model
 function showTab(name) {
   tab = TABS.includes(name) ? name : "chat";
   for (const b of document.querySelectorAll(".st-tab")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   for (const v of TABS) $(`view-${v}`).hidden = v !== tab;
+  if (tab === "images") $("img-prompt").focus();
   if (location.hash.slice(1) !== tab) history.replaceState(null, "", tab === "chat" ? location.pathname : `#${tab}`);
   if (tab === "chat" && matchMedia("(pointer: fine)").matches) $("input").focus();   // no keyboard pop-up on phones
   if (tab === "monitor") loadMcp();
@@ -88,8 +89,9 @@ function showTab(name) {
 // arrow keys move between the tabs (the tablist pattern)
 $("view-chat").closest("body").querySelector(".st-tabs").addEventListener("keydown", (e) => {
   if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-  const i = TABS.indexOf(tab) + (e.key === "ArrowRight" ? 1 : -1);
-  showTab(TABS[(i + TABS.length) % TABS.length]);
+  const shown = TABS.filter((v) => !document.querySelector(`.st-tab[data-tab="${v}"]`).hidden);   // not the hidden Images tab
+  const i = shown.indexOf(tab) + (e.key === "ArrowRight" ? 1 : -1);
+  showTab(shown[(i + shown.length) % shown.length]);
   document.querySelector(`.st-tab[data-tab="${tab}"]`).focus();
 });
 for (const b of document.querySelectorAll(".st-tab")) b.onclick = () => showTab(b.dataset.tab);
@@ -113,6 +115,8 @@ async function loadHealth() {
     $("attach-btn").title = health.images ? "Attach a text file or a picture (or drop it here)"
                                           : "Attach a text file (or drop it here)";
     $("chat-empty-sub").textContent = `${health.model} runs on this PC. Nothing leaves it.`;
+    $("tab-btn-images").hidden = !health.image_generation;
+    if (location.hash === "#images" && health.image_generation) showTab("images");
   } catch (e) {
     setTimeout(loadHealth, 2000);
   }
@@ -572,8 +576,12 @@ function markdown(text) {
 
 // ------------------------------------------------------------------ Chat
 // The sampling starts from what the model recommends (its GGUF header's general.sampling.*, GET /props
-// model_defaults); only when the model declares nothing, Qwen's generic values below (the drawer says so).
-const FALLBACK_SAMPLING = {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, repeat: 1, presence: 0, frequency: 0};
+// model_defaults).  When the model declares nothing, the page shows the model card's thinking set and, untouched,
+// sends NO sampling fields: the server picks the card's set for the request's thinking state (thinking 1.0 / 0.95 / 20,
+// not thinking 0.7 / 0.8 / 20 with a presence penalty).  Before 0.1.45 the page sent 0.6 itself; a stored 0.6 with
+// the other two values untouched counts as "not set" too.  Values the model recommends are sent as they are.
+const FALLBACK_SAMPLING = {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0, repeat: 1, presence: 0, frequency: 0};
+const OLD_DEFAULT_TEMPERATURE = 0.6;
 const DEFAULTS = {thinking: "high", ...FALLBACK_SAMPLING, max: "", seed: "", show: true, esp: true, mcp: true,
                   budget: "", stop: "", system: "",
                   format: "text", schema_name: "answer", schema: "", policy: "stop", threshold: 0.8, keep: 4, reserve: 4096};
@@ -585,6 +593,13 @@ function modelBase() {
   for (const [k, v] of Object.entries(modelDefaults || {})) if (MODEL_FIELDS[k]) out[MODEL_FIELDS[k]] = v;
   return out;
 }
+// true when the sampling is still the card's set (the model declares none): the request then sends none of it
+function samplingUntouched(s) {
+  if (modelDefaults && Object.keys(modelDefaults).length) return false;
+  const t = +s.temperature;
+  return (t === FALLBACK_SAMPLING.temperature || t === OLD_DEFAULT_TEMPERATURE) && +s.top_p === FALLBACK_SAMPLING.top_p &&
+         +s.top_k === FALLBACK_SAMPLING.top_k && !(+s.min_p > 0);
+}
 // Which settings this page uses, kept per browser (and per app): "default" follows the current default preset
 // ("Machine Default" once the configuration wizard ran, else the model's values), "preset:<id>" a saved preset,
 // "custom" the values edited and applied here.  Nothing chosen yet = "default".
@@ -593,6 +608,7 @@ let presetDefault = null;             // the default preset's id (GET /presets),
 // the start of the summary message a compaction puts in the request (serve/context_fit.py SUMMARY_PREFIX)
 const SUMMARY_PREFIX = "Summary of the earlier part of this conversation (compacted to fit the context):\n\n";
 let settings = chatSel === "custom" ? {...DEFAULTS, ...store.get("sampling", {})} : {...DEFAULTS};
+if (samplingUntouched(settings)) settings.temperature = DEFAULTS.temperature;   // an old stored 0.6 is shown as the card's value
 let messages = store.get("chat", []);
 let attachments = [];                 // {name, url}
 let busy = null;                      // {controller, msg}
@@ -956,11 +972,11 @@ async function send() {
 
   const body = {model: health.model, messages: fitted.msgs, stream: true,
                 reasoning_effort: settings.thinking};
-  if (settings.temperature > 0) {
+  if (!(settings.temperature > 0)) {
+    body.temperature = 0;
+  } else if (!samplingUntouched(settings)) {
     Object.assign(body, {temperature: +settings.temperature, top_p: +settings.top_p, top_k: +settings.top_k});
     if (+settings.min_p > 0) body.min_p = +settings.min_p;
-  } else {
-    body.temperature = 0;
   }
   if (+settings.repeat && +settings.repeat !== 1) body.repetition_penalty = +settings.repeat;
   if (+settings.presence) body.presence_penalty = +settings.presence;
@@ -1224,8 +1240,9 @@ async function loadShared() {
   $("s-share").setAttribute("aria-checked", String(sharedOn));
 }
 function sharedDefaults(s) {
-  const d = {reasoning_effort: s.thinking, temperature: +s.temperature};
-  if (+s.temperature > 0) Object.assign(d, {top_p: +s.top_p, top_k: +s.top_k});
+  const d = {reasoning_effort: s.thinking};
+  if (!(+s.temperature > 0)) d.temperature = 0;
+  else if (!samplingUntouched(s)) Object.assign(d, {temperature: +s.temperature, top_p: +s.top_p, top_k: +s.top_k});
   if (s.seed) d.seed = +s.seed;
   if (s.max) d.max_tokens = +s.max;
   if (s.budget !== "" && s.budget != null) d.reasoning_budget_tokens = +s.budget;
@@ -1513,3 +1530,36 @@ if (startQuestion) history.replaceState(null, "", location.pathname + location.h
 loadHealth().then(loadMcp).then(initChatSettings).then(() => { updateMeter(); if (startQuestion) { $("input").value = startQuestion; send(); } });
 showTab(location.hash.slice(1) || "chat");
 poll();
+
+// ------------------------------------------------------------------ images (POST /v1/images/generations)
+$("img-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const prompt = $("img-prompt").value.trim();
+  if (!prompt) return;
+  const body = {prompt, size: $("img-size").value, response_format: "b64_json"};
+  if ($("img-seed").value !== "") body.seed = Number($("img-seed").value);
+  $("img-go").disabled = true;
+  const t0 = performance.now();
+  $("img-hint").textContent = "Generating\u2026 (a minute or more on a small GPU)";
+  try {
+    const r = await fetch("v1/images/generations", {method: "POST", headers: headers(true), body: JSON.stringify(body)});
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && j.error.message) || r.statusText);
+    for (const d of j.data) {
+      const fig = document.createElement("figure");
+      const img = document.createElement("img");
+      img.src = "data:image/png;base64," + d.b64_json;
+      img.alt = prompt;
+      const cap = document.createElement("figcaption");
+      cap.textContent = `${j.size}, seed ${d.seed}, ${((performance.now() - t0) / 1000).toFixed(0)} s: ${prompt}`;
+      fig.append(img, cap);
+      $("img-results").prepend(fig);
+    }
+    $("img-hint").textContent = "Done. Right-click an image to save it.";
+  } catch (e) {
+    $("img-hint").textContent = "";
+    toast("error", "No image", String(e.message || e), 8000);
+  } finally {
+    $("img-go").disabled = false;
+  }
+};

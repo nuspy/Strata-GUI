@@ -445,7 +445,7 @@ select.st-input { width: 100%; min-width: 0; }
   .st-header__brand { display: inline; }
   .st-header .st-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0; border-radius: 0; border: 0;
                         border-top: 1px solid var(--st-line); background: var(--st-surface); display: grid;
-                        grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px;
+                        grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px;   /* 5 tabs, 6 when the Images tab is shown */
                         padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
   .st-tab { flex-direction: column; justify-content: center; height: 56px; gap: 3px; padding: 0 2px; font-size: 12px; min-width: 0; }
   .st-tab .st-icon { display: block; width: 20px; height: 20px; }
@@ -482,4 +482,14 @@ select.st-input { width: 100%; min-width: 0; }
 .ld-wiz-hint { display: flex; flex-wrap: wrap; gap: var(--st-s-3); align-items: center; padding: 12px 14px;
                border-radius: var(--st-r-md); background: var(--st-accent-tint); }
 .ld-wiz-hint p { margin: 0; flex: 1 1 260px; color: var(--st-ink); }
-.ld-wiz-hint .st-btn { min-height: 44px; }@media (pointer: coarse) { .seg button { min-height: 44px; } }   /* after the Loader's 40 px segments above */
+.ld-wiz-hint .st-btn { min-height: 44px; }
+@media (pointer: coarse) { .seg button { min-height: 44px; } }   /* after the Loader's 40 px segments above */
+
+/* Images tab (POST /v1/images/generations) */
+.img-form{display:flex;flex-direction:column;gap:12px}
+.img-prompt{height:auto;padding:10px 14px;resize:vertical}
+.img-row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.img-results{display:flex;flex-direction:column;gap:12px}
+.img-results figure{margin:0}
+.img-results img{max-width:100%;border-radius:var(--st-r-lg);display:block}
+.img-results figcaption{font-size:var(--st-fs-sm, 13px);color:var(--st-ink-2, inherit);margin-top:4px}

@@ -326,8 +326,9 @@ Ognuna è un campo del Loader e di un profilo di carico; il piano accanto dice q
 
 Il pannello della chat (l'ingranaggio accanto alla casella del messaggio). Partono dal campionamento consigliato dal
 modello (`general.sampling.*` del suo GGUF; OrcaRouter IQ3_XXS: temperatura 1,0, top-p 0,95, top-k 20); solo se il
-modello non dichiara niente, quelli generici di Qwen 0,6 / 0,95 / 20 (il pannello lo dice). *Predefiniti del modello*
-torna a questi.
+modello non dichiara niente, quelli della scheda del modello (ragionamento 1,0 / 0,95 / 20; il pannello lo dice), e allora
+la pagina non manda alcun campionamento: il server sceglie il set della scheda per lo stato di ragionamento della
+richiesta (senza ragionamento: 0,7 / 0,8 / 20 con penalità di presenza). *Predefiniti del modello* torna a questi.
 
 | Impostazione | Cosa fa | Consiglio |
 |---|---|---|
