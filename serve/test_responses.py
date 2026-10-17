@@ -386,7 +386,8 @@ class OverHttp(Server):
         self.assertEqual(code, 200)
         self.assertEqual(r["status"], "incomplete")
         self.assertEqual(r["incomplete_details"], {"reason": "max_output_tokens"})
-        self.assertEqual(r["output"][0]["status"], "incomplete")
+        # the default limits are separate: the thinking ran to its end and the answer (the last item) was cut at 5
+        self.assertEqual(r["output"][-1]["status"], "incomplete")
         code, events = self.post({"model": "m", "input": "hi", "max_output_tokens": 5, "stream": True})
         self.assertEqual(events[-1]["type"], "response.incomplete")
 

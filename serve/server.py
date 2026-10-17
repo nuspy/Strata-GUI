@@ -153,6 +153,11 @@ VISION_START = "<|vision_start|>"
 REPEAT_STOP_TOKENS = 256
 ANSWER_ROOM_MIN_CAP = 1024    # 0.1.45: from this max_tokens on, thinking without a budget is closed early enough to leave room to answer
 ANSWER_RESERVE_MIN = 512      # #984: the tokens kept for the answer when a thinking budget is cut down to fit max_tokens
+# The fork's default ("token_limits": "separate" in the config, or in a request): the answer has its own limit (the API's
+# max_tokens / max_completion_tokens / max_output_tokens) and the thinking has its own (reasoning_budget_tokens); neither
+# takes room from the other, and only the context bounds the sum.  "total" is the standard reading: max_tokens counts the
+# whole reply, thinking included (answer_room and the #984 reserve belong to it).
+TOKEN_LIMITS = ("separate", "total")
 # #123: what closes the thinking when it reaches reasoning_budget_tokens (the model's own end-of-thinking tag after it)
 # #1053 (opt-in "reasoning_close_retry": true): a reply that ends on its stop token still inside <think>, with no answer
 # and no call, is continued once with the thinking closed (the same way the budget's wrap-up closes it)
@@ -3045,6 +3050,21 @@ def stop_strings(req: dict) -> list[str]:
     return [x for x in stop if x]
 
 
+def reasoning_max_tokens(req: dict) -> dict:
+    """OpenRouter's `reasoning: {"max_tokens": N}` (the `reasoning` object of the OpenAI chat and Responses requests) is
+    another name of `reasoning_budget_tokens`, which wins when a request has both.  -> the request with the budget filled
+    in (a copy), or the request itself when there is nothing to fill.  A bad value is a ValueError (a 400)."""
+    reasoning = (req or {}).get("reasoning")
+    value = reasoning.get("max_tokens") if isinstance(reasoning, dict) else None
+    if value is None:
+        return req
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"reasoning.max_tokens={value!r}: expected a whole number of tokens (0: no budget)")
+    return req if req.get("reasoning_budget_tokens") is not None else {**req, "reasoning_budget_tokens": value}
+
+
 class StopMatcher:
     """Cuts the answer's text at the first stop string.  Text that could still be the start of a stop string is held
     back (only that tail, never more), so a stop string split across tokens or chunks is still found and never sent."""
@@ -3241,6 +3261,7 @@ class Service:
         self.fit_max_tokens = fit_max_tokens          # --fit-max-tokens: clamp the output cap instead of 400
         self.aliases: list[str] = []                  # #297: other names of the model (the config's `aliases`)
         self.answer_room = False                      # opt-in (the fork keeps max_tokens and the thinking budget apart): see ANSWER_ROOM_MIN_CAP, the config's "answer_room": true
+        self.token_limits = "separate"                # see TOKEN_LIMITS: the config's "token_limits", a request can set its own
         self.reasoning_close_retry = False            # #1053 (opt-in): close the thinking once when a reply ends inside it
         self.codex_compaction_cache = False           # #924 (opt-in): a Codex compaction is rendered with its conversation's tools
         self.codex_thread_titles = False              # #923 (opt-in): answer Codex's thread-title turns without the engine
@@ -3451,6 +3472,16 @@ class Service:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError(f"reasoning_budget_tokens={value!r}: expected a whole number of tokens (0: no budget)")
         return value if value > 0 else None
+
+    def token_limits_mode(self, req) -> str:
+        """"separate" or "total" (see TOKEN_LIMITS): the request's own `token_limits`, else the config's.  ValueError (a
+        400) for any other value."""
+        value = req.get("token_limits") if isinstance(req, dict) else None
+        if value is None:
+            return self.token_limits
+        if not isinstance(value, str) or value not in TOKEN_LIMITS:
+            raise ValueError(f"token_limits={value!r}: expected \"separate\" or \"total\"")
+        return value
 
     def _vision_down(self) -> bool:
         """The encoder should run and does not (the engine's load starts it again).  An elastic encoder is down
@@ -4390,7 +4421,12 @@ class Service:
             sampling = {**defaults, **req_values}
         # #123: read after the merge, so a budget shared through POST /settings is seen like the other keys
         budget = self.reasoning_budget(sampling) if thinking else None
-        if thinking and not budget and self.answer_room and max_new and max_new >= ANSWER_ROOM_MIN_CAP:
+        # "separate" (the default): max_new is the ANSWER's limit and the thinking has its own, so neither answer_room nor
+        # the #984 reserve applies (they protect an answer inside one shared cap); the engine runs to the end of the
+        # context (`cap` below) and the reply ends when the answer alone reaches max_new
+        separate = self.token_limits_mode(sampling) == "separate"
+        cap = max_new                                   # the most tokens the engine is asked for in all
+        if thinking and not budget and self.answer_room and not separate and max_new and max_new >= ANSWER_ROOM_MIN_CAP:
             # 0.1.45, opt-in here ("answer_room": true): max_tokens counts the thinking too.  A client that caps the reply at 8192 (the desktop agent's
             # harness sends max_completion_tokens: 8192 on every request) and a task the model thinks long about got
             # the cut-off in the middle of the thinking and NO answer.  So thinking is closed early enough to leave
@@ -4399,7 +4435,7 @@ class Service:
             budget = max_new - min(max(ANSWER_RESERVE_MIN, max_new // 4), max_new // 2)
             if max_new <= 32768: print(f"[strata] thinking limited to {budget} of max_tokens {max_new} so the answer has room "
                   "(\"answer_room\": true in the config turned this on; false or absent turns it off)", flush=True)
-        if budget and max_new and max_new > 0:
+        if budget and max_new and max_new > 0 and not separate:
             # #984: a budget at or near max_tokens never fires before the reply is cut off while still thinking, so
             # it has no answer.  Close the thinking early enough to leave room for one.
             reserve = min(max(ANSWER_RESERVE_MIN, max_new // 4), max_new // 2)
@@ -4411,6 +4447,7 @@ class Service:
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         run_tok, run_len, repeated = None, 0, False     # #606: the current run of one repeated token
         thinking_n = 0                                  # tokens written while thinking (Responses' reasoning_tokens)
+        answer_n = 0                                    # tokens the model wrote outside the thinking (the answer's limit in "separate")
         stop_list = stop_strings(sampling)
         stops = StopMatcher(stop_list) if stop_list else None
 
@@ -4511,12 +4548,16 @@ class Service:
                             with self.status_lock:
                                 self.status["queued"] -= 1
                         raise
+                    if separate:                        # the rest of the context (the engine may have restarted above)
+                        ctx = self.reported_ctx()
+                        if ctx > 0:
+                            cap = max(max_new, ctx - CTX_SLACK - len(ids))
                     with self.status_lock:
                         if par:
                             self.status["queued"] -= 1
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids),
                                   generated=0, started=time.time(), first_token=None, tool=None, tail="",
-                                  max_tokens=max_new, reasoning_recoveries=0, thinking_budget=budget)
+                                  max_tokens=cap, reasoning_recoveries=0, thinking_budget=budget)
                         if par:
                             self.live_reqs[id(st)] = (st, rate)
                             self.status.update(st)
@@ -4530,8 +4571,8 @@ class Service:
                     while True:
                         segment_before = getattr(self.engine, "last", None)
                         segments_before = len(segments)     # (#879: a pass sent again leaves no segment)
-                        gen = self.engine.generate(prompt, max_new - n, sampling, cancel, embeddings=emb) if emb \
-                            else self.engine.generate(prompt, max_new - n, sampling, cancel)
+                        gen = self.engine.generate(prompt, cap - n, sampling, cancel, embeddings=emb) if emb \
+                            else self.engine.generate(prompt, cap - n, sampling, cancel)
                         recover_prompt = None
                         seg, wrap, leaving = [], False, False   # this pass's tokens; the budget is reached; closed
                         nonfinite = False               # #879: the engine ended this pass on non-finite logits
@@ -4562,6 +4603,7 @@ class Service:
                                 raw_ids.append(t)
                                 seg.append(t)
                                 thinking_n += parser.state in ("reasoning", "rcall")
+                                answer_n += parser.state not in ("reasoning", "rcall")
                                 run_len = run_len + 1 if t == run_tok else 1
                                 run_tok = t
                                 if self.repeat_stop_tokens and run_len >= self.repeat_stop_tokens:
@@ -4586,6 +4628,8 @@ class Service:
                                 if stops is not None and stops.hit is not None:
                                     finish = "stop"         # gen.close() below STOPs the engine, as for a stop token
                                     break
+                                if separate and answer_n >= max_new:
+                                    break                   # the answer (a call's tokens too) is full: "length"; the thinking is not
                                 if (self.reasoning_loop_recovery and not recovery_count and parser.state == "reasoning"
                                         and n >= next_loop_check and not parser.buf and not parser.pending
                                         and not detok.pending()):
@@ -4659,7 +4703,7 @@ class Service:
                                   "reads its prompt from the start", flush=True)
                             finish = "length"
                             break
-                        if recover_prompt is not None and not cancel.is_set() and n < max_new:
+                        if recover_prompt is not None and not cancel.is_set() and n < cap:
                             recovery_count += 1
                             # Only the two settings that keep the same words coming are raised (temperature to at
                             # least 1.0, presence penalty to at least 1.5): a client's top_p and top_k are never
@@ -4687,7 +4731,7 @@ class Service:
                             # an empty answer.  Close the thinking once and let it answer.
                             close_retried = True
                             extra = self.tok.encode(REASONING_CLOSE, parse_special=True)
-                            if max_new - n - len(extra) >= 1:
+                            if cap - n - len(extra) >= 1:
                                 print("[strata] the reply ended inside its thinking with no answer: closing the "
                                       "thinking once and continuing (reasoning_close_retry)", flush=True)
                                 for t in extra:
@@ -4715,7 +4759,7 @@ class Service:
                             text = "\n" * (2 - (len(tail) - len(tail.rstrip("\n")))) + force
                         force = None
                         extra = self.tok.encode(text, parse_special=True)
-                        if max_new - n - len(extra) < 1:
+                        if cap - n - len(extra) < 1:
                             break                       # no room left to answer: "length", as without a budget
                         if wrap:
                             print(f"[strata] thinking budget reached ({thought} tokens): wrapping up the thinking",
@@ -6481,7 +6525,7 @@ def make_handler(svc: Service):
                 items.close()
 
         def _openai(self, req):
-            req = svc.with_shared(req, "openai")
+            req = reasoning_max_tokens(svc.with_shared(req, "openai"))   # reasoning.max_tokens: the thinking budget's other name
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
             messages, tools, kw = openai_to_messages(req)
             self._no_local_images(messages)
@@ -6506,6 +6550,7 @@ def make_handler(svc: Service):
             if force and use_mcp:
                 raise ValueError("a forced tool_choice with MCP tools is not supported")
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
+            svc.token_limits_mode(req)                        # ... and so is a bad token_limits
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             cancel = threading.Event()
@@ -6687,9 +6732,17 @@ def make_handler(svc: Service):
             if req.get("max_output_tokens") is None and "max_tokens" in svc.shared:   # the shared Chat settings
                 req = {**req, "max_output_tokens": svc.shared["max_tokens"]}
             try:
+                req = reasoning_max_tokens(req)              # reasoning.max_tokens: the thinking budget's other name
+            except ValueError as e:
+                raise ResponsesError(str(e), "reasoning.max_tokens") from None
+            try:
                 svc.reasoning_budget(req)                    # a bad value is a 400 before anything is sent
             except ValueError as e:
                 raise ResponsesError(str(e), "reasoning_budget_tokens") from None
+            try:
+                svc.token_limits_mode(req)                   # ... and so is a bad token_limits
+            except ValueError as e:
+                raise ResponsesError(str(e), "token_limits") from None
             try:
                 stop_strings(req)
             except ValueError as e:
@@ -6745,6 +6798,7 @@ def make_handler(svc: Service):
             force = forced_call(req.get("tool_choice"), tools)        # "any" / {"type": "tool", "name": N}
             max_new = int(req.get("max_tokens") or 0)                  # 0/-1: the rest of the context
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
+            svc.token_limits_mode(req)                        # ... and so is a bad token_limits
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             cancel = threading.Event()
@@ -7657,6 +7711,10 @@ def main() -> int:
         raise SystemExit("[strata] config \"reasoning_loop_recovery\" must be false, \"stop\" or \"recover\", "
                          f"not {recovery!r}")
     svc.reasoning_loop_recovery = recovery
+    tl = cfg.get("token_limits")                        # "separate" (default, also when absent or null) | "total"
+    if tl is not None and (not isinstance(tl, str) or tl not in TOKEN_LIMITS):
+        raise SystemExit(f"[strata] config \"token_limits\" must be \"separate\" or \"total\", not {tl!r}")
+    svc.token_limits = tl or "separate"
     svc.gpu_index = (gpu_list(cfg) or [0])[0]           # the Monitor reads the card the engine runs on (issue #51)
     svc.gpu_indices = gpu_list(cfg)                     # ... or every card of a layer split (issue #112)
     if a.engine == "strata" and groups:                 # replicas: every card of every group

@@ -841,16 +841,36 @@ print(r.choices[0].message.content)
   `strata-<model>.json` sets it for every request; a request's own value wins, and `0` means no budget. Off by default;
   Anthropic's `"thinking": {"budget_tokens": N}` chooses the level, as above, and since 0.1.45 is also the budget (a
   `reasoning_budget_tokens` in the same request wins).
-- **max_tokens and the thinking budget stay apart (this fork).** `max_tokens` caps the whole reply, thinking included,
-  and `reasoning_budget_tokens` caps the thinking alone; neither moves the other, except that a budget at or near
-  `max_tokens` is cut back to leave the answer a quarter of it (#984). Upstream 0.1.45 also closes the thinking on its
-  own when a request has no budget: a client that caps the reply at 8,192 (the desktop agent's harness sends
-  `max_completion_tokens: 8192` on every request) and a task the model thinks long about get the cut-off in the middle
-  of the thinking, with no answer. That is **opt-in** here: `"answer_room": true` in `strata-<model>.json` wraps the
-  thinking up when only a quarter of the cap (at least 512 tokens) is left, for a request with thinking on, no budget
-  of its own and `max_tokens` of 1,024 or more (8,192: thinking up to 6,144, answer 2,048); without `max_tokens` (the
-  rest of the context) it gives a budget of three quarters of it. Qwen recommends up to 262,144 tokens of reasoning and
-  131,072 of answer: a client should not cap the reply far below what the context allows.
+- **max_tokens and the thinking budget stay apart (this fork).** The answer and the thinking have limits of their
+  own, and each is unlimited when it is not given: the answer's limit is the API's own length field (`max_tokens`, or
+  `max_completion_tokens` first on the OpenAI chat route; `max_output_tokens` on the Responses route; `max_tokens` on
+  the Anthropic route; absent = unlimited, and so are 0 and -1 except on the Responses route, which refuses them), the
+  thinking's is `reasoning_budget_tokens` (absent or 0 = unlimited).
+  An OpenAI or Anthropic client that sends only the standard fields needs nothing else. The engine is
+  asked for the room left in the context, not for the answer's limit, so only the context bounds the two together;
+  the reply ends as `length` (Anthropic: `stop_reason` `max_tokens`; Responses: `incomplete`) when the answer
+  alone, a tool call's tokens included, reaches its limit, and the thinking is never cut off by it. The
+  thinking limit works as before (`"reasoning_budget_tokens": N` in `strata-<model>.json` or in a request; a
+  request's own value wins; 0 means none): at N tokens the server ends the thinking with a short wrap-up line and
+  `</think>`, and the model answers from there; the wrap-up counts as thinking. Names for the same budget, in the
+  order they are read: `reasoning_budget_tokens`, `reasoning: {"max_tokens": N}` (OpenRouter's name, on the OpenAI
+  chat and Responses routes), Anthropic's `thinking: {"budget_tokens": N}`, then the Chat settings shared with other
+  apps (`POST /settings`), then the config's. The usage counts are the totals as before (`completion_tokens`,
+  `output_tokens`: thinking included); the Responses route also reports the thinking part in
+  `output_tokens_details.reasoning_tokens`. A prompt plus an answer limit that does not fit the context is still a
+  400 (or is shortened with `"fit_max_tokens": true`).
+  The standard reading, where `max_tokens` counts the whole reply (thinking included), stays available:
+  `"token_limits": "total"` in `strata-<model>.json` (the web page's *About > Server options and API defaults*
+  lists it too; the default is `"separate"`), or `"token_limits": "total"` in one request (a bad value is a 400).
+  Only that reading has the two rules that protect an answer inside one shared cap: a budget at or near `max_tokens`
+  is cut back to leave the answer a quarter of it (#984), and the opt-in `"answer_room": true` (upstream 0.1.45
+  does this on its own), which wraps the thinking up when only a quarter of the cap (at least 512 tokens) is left, for
+  a request with thinking on, no budget of its own and `max_tokens` of 1,024 or more (8,192: thinking up to 6,144,
+  answer 2,048; without `max_tokens`, a budget of three quarters of the room). That is for a client that caps the
+  reply at 8,192 (the desktop agent's harness sends `max_completion_tokens: 8192` on every request) and a task the
+  model thinks long about, which then get the cut-off in the middle of the thinking, with no answer. Qwen recommends
+  up to 262,144 tokens of reasoning and 131,072 of answer. The web Chat's two fields are *Max answer tokens*
+  (`max_tokens`) and *Max thinking tokens* (`reasoning_budget_tokens`).
 - **A reply that ends inside its thinking (#1053, opt-in).** Some turns write a sentence of reasoning and then the
   end-of-turn token with no `</think>`: the content is empty and an agent stops. `"reasoning_close_retry": true` in
   `strata-<model>.json` closes the thinking once (as the thinking budget does) and continues, once per request, only for

@@ -48,6 +48,7 @@ class MaxTokens(unittest.TestCase):
         tok = ByteTokenizer()
         cls.engine = RecordingEngine(tok, "</think>\n\n" + ANSWER, max_context=CTX)
         cls.svc = Service(cls.engine, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        cls.svc.token_limits = "total"      # these cases read max_tokens as the whole reply's cap (the standard reading); the default is tested in SeparateTokenLimits
         cls.httpd = serve(cls.svc, port=0)
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
 
@@ -188,6 +189,7 @@ class FitMaxTokens(unittest.TestCase):
         tok = ByteTokenizer()
         cls.engine = RecordingEngine(tok, "</think>\n\n" + ANSWER, max_context=CTX)
         cls.svc = Service(cls.engine, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"), fit_max_tokens=True)
+        cls.svc.token_limits = "total"      # these cases read max_tokens as the whole reply's cap (the standard reading); the default is tested in SeparateTokenLimits
         cls.httpd = serve(cls.svc, port=0)
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
 
@@ -1999,6 +2001,7 @@ class EngineDeath(unittest.TestCase):
         tok = ByteTokenizer()
         eng = DyingEngine(tok, "</think>\n\n" + ANSWER, max_context=CTX)
         svc = Service(eng, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        svc.token_limits = "total"      # these cases read max_tokens as the whole reply's cap (the standard reading); the default is tested in SeparateTokenLimits
         httpd = serve(svc, port=0)
         base = f"http://127.0.0.1:{httpd.server_address[1]}"
         try:
@@ -3096,6 +3099,7 @@ class SharedSettings(unittest.TestCase):
         tok = ByteTokenizer()
         cls.engine = Sampled(tok, "</think>\n\nhello", max_context=CTX)
         cls.svc = Service(cls.engine, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        cls.svc.token_limits = "total"      # these cases read max_tokens as the whole reply's cap (the standard reading); the default is tested in SeparateTokenLimits
         cls.tmp = tempfile.TemporaryDirectory()
         cls.svc.shared_path = os.path.join(cls.tmp.name, "strata-x.shared-settings.json")
         cls.httpd = serve(cls.svc, port=0)
@@ -3231,6 +3235,7 @@ class WebApp(unittest.TestCase):
         tok = ByteTokenizer()
         cls.svc = Service(RecordingEngine(tok, "</think>\n\nhello", max_context=CTX), tok,
                           ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        cls.svc.token_limits = "total"      # these cases read max_tokens as the whole reply's cap (the standard reading); the default is tested in SeparateTokenLimits
         cls.httpd = serve(cls.svc, port=0)
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
 
@@ -3999,6 +4004,7 @@ class ThinkingBudget(unittest.TestCase):
         self.tok = ByteTokenizer()
         self.engine = ThinkingEngine(self.tok)
         self.svc = Service(self.engine, self.tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        self.svc.token_limits = "total"          # these cases read max_tokens as the whole reply's cap (SeparateTokenLimits has the default)
         self.httpd = serve(self.svc, port=0)
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
 
@@ -4228,6 +4234,333 @@ class ThinkingBudget(unittest.TestCase):
                 self.assertEqual(code, 400)
                 self.assertIn("reasoning_budget_tokens", b["error"]["message"])
         self.assertEqual(self.engine.prompts, [])
+
+
+class CapEngine(ThinkingEngine):
+    """ThinkingEngine that also records the most tokens each pass was asked for (the `max_new` the server sends)."""
+
+    def __init__(self, tok):
+        super().__init__(tok)
+        self.caps = []
+
+    def generate(self, ids, max_new, sampling, cancel, embeddings=None):
+        self.caps.append(max_new)
+        yield from super().generate(ids, max_new, sampling, cancel, embeddings)
+
+
+class SeparateTokenLimits(unittest.TestCase):
+    """The fork's default ("token_limits": "separate"): the answer's limit is the API's own length field, the thinking's
+    is reasoning_budget_tokens (or its synonyms), and each is unlimited when absent; the context is the only bound on the
+    sum.  The engine is asked for the room left in the context, and the reply ends as "length" when the ANSWER alone
+    reaches its limit.  ThinkingEngine: 184 bytes of thinking, "</think>", a blank line, a 16-byte answer, one token each."""
+    THOUGHT, ANSWER = ThinkingEngine.THOUGHT, ThinkingEngine.ANSWER
+    THINKING = len(THOUGHT) + len("</think>")          # the tokens written while thinking (the Responses' count)
+
+    def setUp(self):
+        self.tok = ByteTokenizer()
+        self.engine = CapEngine(self.tok)
+        self.svc = Service(self.engine, self.tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        self.httpd = serve(self.svc, port=0)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def post(self, path, body):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), headers={
+            "Content-Type": "application/json", "anthropic-version": "2023-06-01"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read().decode()
+
+    def ask(self, api, stream=False, answer=None, thinking=None, **extra):
+        """One request to `api` ("openai", "anthropic", "responses") with the answer limit (the API's own field) and the
+        thinking limit (reasoning_budget_tokens) when given -> {reasoning, content, finish, tokens, reasoning_tokens}."""
+        body = {"model": "m", "stream": stream, **extra}
+        if thinking is not None:
+            body["reasoning_budget_tokens"] = thinking
+        if api == "openai":
+            path, body["messages"] = "/v1/chat/completions", [{"role": "user", "content": "2+2?"}]
+            if answer is not None:
+                body["max_tokens"] = answer
+        elif api == "anthropic":
+            path, body["messages"] = "/v1/messages", [{"role": "user", "content": "2+2?"}]
+            if answer is not None:
+                body["max_tokens"] = answer
+        else:
+            path, body["input"] = "/v1/responses", "2+2?"
+            if answer is not None:
+                body["max_output_tokens"] = answer
+        code, raw = self.post(path, body)
+        self.assertEqual(code, 200, raw)
+        if not stream:
+            b = json.loads(raw)
+            events = None
+        else:
+            events = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: {")]
+        out = {"reasoning": "", "content": "", "reasoning_tokens": None}
+        if api == "openai":
+            if events is None:
+                m = b["choices"][0]["message"]
+                out.update(reasoning=m.get("reasoning_content") or "", content=m.get("content") or "",
+                           finish=b["choices"][0]["finish_reason"], tokens=b["usage"]["completion_tokens"])
+            else:
+                for e in events:
+                    d = e["choices"][0]["delta"]
+                    out["reasoning"] += d.get("reasoning_content") or ""
+                    out["content"] += d.get("content") or ""
+                    if e["choices"][0]["finish_reason"]:
+                        out.update(finish=e["choices"][0]["finish_reason"], tokens=e["usage"]["completion_tokens"])
+        elif api == "anthropic":
+            stops = {"end_turn": "stop", "max_tokens": "length"}
+            if events is None:
+                for c in b["content"]:
+                    out["reasoning"] += c.get("thinking", "")
+                    out["content"] += c.get("text", "")
+                out.update(finish=stops[b["stop_reason"]], tokens=b["usage"]["output_tokens"])
+            else:
+                for e in events:
+                    if e["type"] == "content_block_delta":
+                        out["reasoning"] += e["delta"].get("thinking", "")
+                        out["content"] += e["delta"].get("text", "")
+                    elif e["type"] == "message_delta":
+                        out.update(finish=stops[e["delta"]["stop_reason"]], tokens=e["usage"]["output_tokens"])
+        else:
+            if events is not None:
+                for e in events:
+                    out["reasoning"] += e["delta"] if e["type"] == "response.reasoning_text.delta" else ""
+                    out["content"] += e["delta"] if e["type"] == "response.output_text.delta" else ""
+                b = events[-1]["response"]
+            else:
+                for item in b["output"]:
+                    for c in item.get("content") or []:
+                        out["reasoning" if c["type"] == "reasoning_text" else "content"] += c["text"]
+            out.update(finish="length" if b["status"] == "incomplete" else "stop", tokens=b["usage"]["output_tokens"],
+                       reasoning_tokens=b["usage"]["output_tokens_details"]["reasoning_tokens"])
+        return out
+
+    def wrap_up(self):
+        """The thinking budget's closing words and their tokens (the part before </think> is thinking, the blank line is not)."""
+        from serve.server import REASONING_WRAP_UP
+        return REASONING_WRAP_UP.split("</think>")[0], len(self.tok.encode(REASONING_WRAP_UP, parse_special=True))
+
+    def test_the_default_is_separate(self):
+        self.assertEqual(self.svc.token_limits, "separate")
+        self.assertEqual(self.svc.token_limits_mode({}), "separate")
+        self.assertEqual(self.svc.token_limits_mode({"token_limits": "total"}), "total")
+
+    def test_every_combination_on_every_api_streaming_or_not(self):
+        """The thinking unlimited / 20 against the answer unlimited / 10: 10 is far below the 184 tokens of thinking,
+        which in the standard reading would have been cut off inside the thinking."""
+        wrap, extra = self.wrap_up()
+        for api in ("openai", "anthropic", "responses"):
+            for stream in (False, True):
+                for think in (None, 20):
+                    for answer in (None, 10):
+                        with self.subTest(api=api, stream=stream, thinking=think, answer=answer):
+                            got = self.ask(api, stream, answer, think)
+                            if think is None:
+                                self.assertEqual(got["reasoning"], self.THOUGHT)
+                                thought, blank = self.THINKING, 2        # the model writes the blank line itself
+                            else:
+                                self.assertEqual(got["reasoning"], self.THOUGHT[:think] + wrap)
+                                thought, blank = think + extra - 2, 0    # the wrap-up and its </think> are thinking
+                            if answer is None:
+                                self.assertEqual((got["content"], got["finish"]), (self.ANSWER, "stop"))
+                                self.assertEqual(got["tokens"], thought + 2 + len(self.ANSWER) + 1)
+                            else:
+                                self.assertEqual(got["finish"], "length")
+                                self.assertEqual(got["content"], self.ANSWER[:answer - blank])
+                                self.assertEqual(got["tokens"], thought + 2 + answer - blank)
+                            if api == "responses":
+                                self.assertEqual(got["reasoning_tokens"], thought)
+
+    def test_usage_totals_include_the_thinking(self):
+        code, raw = self.post("/v1/chat/completions", {"model": "m", "max_tokens": 10, "messages": [
+            {"role": "user", "content": "2+2?"}]})
+        b = json.loads(raw)
+        self.assertEqual(b["usage"]["completion_tokens"], self.THINKING + 10)
+        self.assertEqual(b["usage"]["total_tokens"], b["usage"]["prompt_tokens"] + self.THINKING + 10)
+
+    def test_the_engine_is_asked_for_the_room_in_the_context_not_for_the_answer_limit(self):
+        self.ask("openai", answer=10)
+        prompt = len(self.engine.prompts[0])
+        self.assertEqual(self.engine.caps, [CTX - CTX_SLACK - prompt])
+        self.svc.token_limits = "total"
+        self.ask("openai", answer=300)
+        self.assertEqual(self.engine.caps[-1], 300)                      # the standard reading: the cap is the reply's
+
+    def test_unlimited_answers_are_bounded_by_the_context_only(self):
+        self.engine.THOUGHT = "Let me think step by step about two plus two. " * 100              # never ends its thinking
+        for answer in (None, 0, -1):
+            with self.subTest(answer=answer):
+                got = self.ask("openai", answer=answer)
+                self.assertEqual(got["finish"], "length")
+                self.assertEqual(got["tokens"], CTX - CTX_SLACK - len(self.engine.prompts[-1]))
+                self.assertEqual(got["content"], "")
+
+    def test_an_answer_limit_that_does_not_fit_the_context_is_still_a_400_unless_fit_max_tokens(self):
+        code, raw = self.post("/v1/chat/completions", {"model": "m", "max_tokens": CTX, "messages": [
+            {"role": "user", "content": "2+2?"}]})
+        self.assertEqual(code, 400, raw)
+        self.assertIn("exceeds the context", raw)
+        self.assertEqual(self.engine.prompts, [])
+        self.svc.fit_max_tokens = True
+        got = self.ask("openai", answer=CTX)
+        self.assertEqual((got["content"], got["finish"]), (self.ANSWER, "stop"))
+
+    def test_without_thinking_the_answer_limit_is_the_whole_reply(self):
+        got = self.ask("openai", answer=10, reasoning_effort="none")
+        self.assertEqual((got["content"], got["finish"], got["tokens"]), (self.ANSWER[:10], "length", 10))
+
+    def test_answer_room_and_the_budget_reserve_belong_to_the_total_reading(self):
+        self.svc.answer_room = True
+        self.engine.THOUGHT = "Let me think step by step about two plus two. " * 40          # 1,800 tokens of thinking
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = self.ask("openai", answer=1024)
+            again = self.ask("openai", answer=300, thinking=5000)
+        for g in (got, again):
+            self.assertEqual((g["content"], g["finish"]), (self.ANSWER, "stop"))
+        self.assertEqual(len(self.engine.prompts), 2)                     # no wrap-up pass: the thinking ran to its end
+        self.assertNotIn("thinking limited", out.getvalue())
+        self.assertNotIn("thinking capped", out.getvalue())
+
+    def test_a_thinking_limit_above_the_answer_limit_is_kept(self):
+        got = self.ask("openai", answer=40, thinking=100)
+        self.assertEqual(got["reasoning"], self.THOUGHT[:100] + self.wrap_up()[0])
+        self.assertEqual((got["content"], got["finish"]), (self.ANSWER, "stop"))
+
+    def test_tool_call_tokens_count_as_answer_tokens(self):
+        tok = ByteTokenizer()
+        head = "Let me look.\n</think>"
+        call = ("\n\nChecking.\n\n<tool_call>\n<function=exec_command>\n<parameter=cmd>\ncat a.txt\n</parameter>\n"
+                "</function>\n</tool_call>")
+        engine = MockEngine(tok, head + call, max_context=CTX)
+        svc = Service(engine, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        httpd = serve(svc, port=0)
+        try:
+            tools = [{"type": "function", "function": {"name": "exec_command", "parameters": {
+                "type": "object", "properties": {"cmd": {"type": "string"}}}}}]
+            body = {"model": "m", "tools": tools, "messages": [{"role": "user", "content": "go"}]}
+            cut = len("\n\nChecking.\n\n<tool_call>\n<function=exec_c")      # inside the call's name
+            for limit, finish in ((cut, "length"), (len(call) + 5, "tool_calls")):
+                req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/v1/chat/completions",
+                                             data=json.dumps({**body, "max_tokens": limit}).encode(),
+                                             headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    b = json.loads(r.read().decode())
+                self.assertEqual(b["choices"][0]["finish_reason"], finish, limit)
+                if finish == "length":
+                    self.assertEqual(b["usage"]["completion_tokens"], len(head) + limit)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_reasoning_max_tokens_is_the_thinking_budget_s_other_name(self):
+        wrap = self.wrap_up()[0]
+        for api in ("openai", "responses"):
+            with self.subTest(api=api):
+                got = self.ask(api, reasoning={"max_tokens": 20})
+                self.assertEqual(got["reasoning"], self.THOUGHT[:20] + wrap)
+                self.assertEqual((got["content"], got["finish"]), (self.ANSWER, "stop"))
+        # the order: reasoning_budget_tokens, reasoning.max_tokens, thinking.budget_tokens, the shared one, the config's
+        got = self.ask("openai", thinking=30, reasoning={"max_tokens": 20})
+        self.assertEqual(got["reasoning"], self.THOUGHT[:30] + wrap)
+        self.svc.reasoning_budget_tokens = 50
+        self.svc.set_shared({"reasoning_budget_tokens": 40})
+        self.assertEqual(self.ask("openai")["reasoning"], self.THOUGHT[:40] + wrap)             # shared over the config's
+        self.assertEqual(self.ask("openai", reasoning={"max_tokens": 20})["reasoning"], self.THOUGHT[:20] + wrap)
+        self.assertEqual(self.ask("responses", reasoning={"max_tokens": 20})["reasoning"], self.THOUGHT[:20] + wrap)
+        self.assertEqual(self.ask("openai", reasoning={"max_tokens": 0})["reasoning"], self.THOUGHT)   # 0: unlimited
+        self.assertEqual(self.ask("openai", reasoning={"effort": "high"})["reasoning"], self.THOUGHT[:40] + wrap)
+
+    def test_anthropic_thinking_budget_tokens_is_the_thinking_limit(self):
+        wrap = self.wrap_up()[0]
+        body = {"model": "m", "messages": [{"role": "user", "content": "2+2?"}],
+                "thinking": {"type": "enabled", "budget_tokens": 30}}
+        for extra, want in (({}, 30), ({"reasoning_budget_tokens": 20}, 20)):                  # the explicit field wins
+            code, raw = self.post("/v1/messages", {**body, **extra})
+            self.assertEqual(code, 200, raw)
+            thinking = "".join(c.get("thinking", "") for c in json.loads(raw)["content"])
+            self.assertEqual(thinking, self.THOUGHT[:want] + wrap)
+
+    def test_a_bad_reasoning_max_tokens_is_a_400(self):
+        for bad in ("lots", 2.5, True, [1]):
+            with self.subTest(value=bad):
+                code, raw = self.post("/v1/chat/completions", {"model": "m", "reasoning": {"max_tokens": bad},
+                                                               "messages": [{"role": "user", "content": "hi"}]})
+                self.assertEqual(code, 400)
+                self.assertIn("reasoning.max_tokens", raw)
+                code, raw = self.post("/v1/responses", {"model": "m", "input": "hi", "reasoning": {"max_tokens": bad}})
+                self.assertEqual(code, 400)
+                self.assertEqual(json.loads(raw)["error"]["param"], "reasoning.max_tokens")
+        self.assertEqual(self.engine.prompts, [])
+
+    def test_a_request_can_choose_its_reading(self):
+        wrap = self.wrap_up()[0]
+        # total (the standard reading) in the request, separate in the config: max_tokens 40 counts the thinking too
+        total = self.ask("openai", answer=40, thinking=20, token_limits="total")
+        self.assertEqual((total["finish"], total["content"]), ("length", ""))
+        self.assertEqual(len(self.engine.prompts), 1)                    # no room for the wrap-up and an answer
+        self.assertEqual(self.ask("anthropic", answer=40, thinking=20, token_limits="total")["finish"], "length")
+        self.assertEqual(self.ask("responses", answer=40, thinking=20, token_limits="total")["finish"], "length")
+        # separate in the request, total in the config
+        self.svc.token_limits = "total"
+        got = self.ask("openai", answer=40, thinking=20, token_limits="separate")
+        self.assertEqual((got["content"], got["finish"]), (self.ANSWER, "stop"))
+        self.assertEqual(got["reasoning"], self.THOUGHT[:20] + wrap)
+        self.assertEqual(self.ask("openai", answer=40, thinking=20)["finish"], "length")        # the config's reading
+
+    def test_a_bad_token_limits_is_a_400_on_every_api(self):
+        for bad in ("both", "", 1, True, ["total"]):
+            with self.subTest(value=bad):
+                for path, body in (("/v1/chat/completions", {"messages": [{"role": "user", "content": "hi"}]}),
+                                   ("/v1/messages", {"max_tokens": 9, "messages": [{"role": "user", "content": "hi"}]}),
+                                   ("/v1/responses", {"input": "hi"})):
+                    code, raw = self.post(path, {"model": "m", **body, "token_limits": bad})
+                    self.assertEqual(code, 400, (path, raw))
+                    self.assertIn("token_limits", raw)
+        self.assertEqual(self.engine.prompts, [])
+
+    def test_the_config_key_is_checked_at_the_start(self):
+        import serve.server as server
+        with tempfile.TemporaryDirectory() as d:
+            started = []
+
+            def stop_here(svc, **kw):
+                started.append(svc)
+                raise RuntimeError("stop before serving")
+
+            def run(value):
+                cfg = Path(d) / "c.json"
+                cfg.write_text(json.dumps({"request_log": False, **({} if value is ... else {"token_limits": value})}),
+                               encoding="utf-8")
+                argv = ["server", "--engine", "mock", "--config", str(cfg), "--port", "0"]
+                with mock.patch.object(sys, "argv", argv), mock.patch.object(server, "serve", stop_here), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    server.main()
+
+            for value, want in ((..., "separate"), (None, "separate"), ("separate", "separate"), ("total", "total")):
+                with self.subTest(value=value), self.assertRaises(RuntimeError):
+                    run(value)
+                self.assertEqual(started[-1].token_limits, want)
+            for bad in ("both", "", 1, True, ["total"]):
+                with self.subTest(bad=bad), self.assertRaises(SystemExit) as cm:
+                    run(bad)
+                self.assertIn("token_limits", str(cm.exception))
+
+    def test_the_settings_page_lists_it(self):
+        from serve import runconfig
+        keys = {k["key"]: k for k in runconfig.view({}, "strata-x.json")["keys"]}
+        self.assertEqual((keys["token_limits"]["group"], keys["token_limits"]["choices"]), ("api", ["separate", "total"]))
+        self.assertEqual(runconfig.apply({}, {"token_limits": "total"})[0], {"token_limits": "total"})
+        with self.assertRaises(ValueError):
+            runconfig.apply({}, {"token_limits": "both"})
 
 
 class CallingEngine(MockEngine):
@@ -4472,6 +4805,7 @@ class StatusHandover(unittest.TestCase):
 
         svc = Service(Engine(tok, "</think>\n\n" + "y" * 40, max_context=CTX), tok,
                       ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        svc.token_limits = "total"      # these cases read max_tokens as the whole reply's cap (the standard reading); the default is tested in SeparateTokenLimits
         svc.fifo = SlowRelease()
         ids = tok.encode("hi")
         first = svc.run(ids, True, None, 30, {}, threading.Event())

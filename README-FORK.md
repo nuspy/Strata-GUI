@@ -185,7 +185,12 @@ Start a server (`-server` for a headless one, or keep the app or the browser ope
   for it under *About > Settings*.
 - **Streaming**: `"stream": true` (server-sent events) on both APIs.
 - **Thinking**: `reasoning_effort` `none` / `low` / `medium` / `high` (OpenAI), `thinking` (Anthropic);
-  `reasoning_budget_tokens` caps it.
+  `reasoning_budget_tokens` (or `reasoning: {"max_tokens": N}`, or Anthropic's `thinking.budget_tokens`) caps it.
+- **Token limits**: the answer and the thinking have limits of their own. The answer's is the API's length field
+  (`max_tokens`, `max_completion_tokens`, `max_output_tokens`); the thinking's is `reasoning_budget_tokens`; each is
+  unlimited when absent, and the context bounds the two together. A client that sends only the standard fields needs
+  nothing else. `"token_limits": "total"` (in the run config, or in one request) restores the usual reading where
+  `max_tokens` counts the thinking too.
 - If the model is unloaded (`--lazy`, `--idle-unload`), the first request loads it and waits.
 
 **The model list.** `GET /v1/models` lists the served model first (the run config's `model_name`, for example
@@ -330,13 +335,13 @@ server picks the card's set for the request's thinking state (not thinking: 0.7 
 | Setting | What it does | Guidance |
 |---|---|---|
 | **Thinking** | `reasoning_effort` none / low / medium / high. | high for hard questions; none for quick answers. |
-| **Reasoning budget** | The most tokens the thinking may use (empty or 0 = no limit). | Caps long thinking. |
+| **Max thinking tokens** (`reasoning_budget_tokens`) | The most tokens the thinking may use (empty or 0 = no limit). | Caps long thinking. |
 | **Temperature** | Randomness; 0 = always the most likely word (repeatable). | The model's value; lower for exact tasks. |
 | **Top-p / Top-k / Min-p** | Which candidate words are kept (probability mass / count up to 64 / relative floor). | The model's values. |
 | **Repeat / presence / frequency penalty** | Push away from repeating words. | 1.0 / 0 / 0 (off) unless the model loops. |
 | **Seed** | A fixed seed repeats the same answer. | Empty = random. |
 | **Stop strings** | Up to 4, one per line. | |
-| **Max tokens** | The longest answer (empty = until done). | |
+| **Max answer tokens** (`max_tokens`) | The longest answer, thinking not counted (empty = until done). | |
 | **System prompt** | Instructions read before the conversation. | |
 | **Answer format** | Text, JSON object, or a JSON schema: the answer is validated and regenerated on failure (up to 2 times, `structured_retries`); the retry is told the error and where the answer broke, never the rejected text, and the reasoning streams while the answer is held until it is checked. | |
 | **When the context is full** | *Stop at the limit*, *Rolling window* (drops the oldest turns, keeps the system prompt, the first message and the recent turns), *Compact* (at the threshold the model summarizes the middle once). | Rolling for chats, Compact for long work. |

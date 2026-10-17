@@ -188,7 +188,12 @@ Avvia un server (`-server` senza interfaccia, oppure tieni aperta l'app o il bro
   web la chiede in *Info > Impostazioni*.
 - **Streaming**: `"stream": true` (server-sent events) su entrambe le API.
 - **Ragionamento**: `reasoning_effort` `none` / `low` / `medium` / `high` (OpenAI), `thinking` (Anthropic);
-  `reasoning_budget_tokens` lo limita.
+  `reasoning_budget_tokens` (o `reasoning: {"max_tokens": N}`, o `thinking.budget_tokens` di Anthropic) lo limita.
+- **Limiti di token**: la risposta e il ragionamento hanno limiti separati. Quello della risposta è il campo di
+  lunghezza dell'API (`max_tokens`, `max_completion_tokens`, `max_output_tokens`); quello del ragionamento è
+  `reasoning_budget_tokens`; ciascuno è illimitato se assente, e il contesto limita i due insieme. Un client che manda
+  solo i campi standard non ha bisogno d'altro. `"token_limits": "total"` (nella configurazione di avvio, o in una
+  singola richiesta) ripristina la lettura consueta, in cui `max_tokens` conta anche il ragionamento.
 - Se il modello è scaricato (`--lazy`, `--idle-unload`), la prima richiesta lo carica e aspetta.
 
 **L'elenco dei modelli.** `GET /v1/models` elenca per primo il modello servito (il `model_name` della configurazione,
@@ -333,13 +338,13 @@ richiesta (senza ragionamento: 0,7 / 0,8 / 20 con penalità di presenza). *Prede
 | Impostazione | Cosa fa | Consiglio |
 |---|---|---|
 | **Ragionamento** | `reasoning_effort` none / low / medium / high. | high per le domande difficili; none per risposte rapide. |
-| **Budget di ragionamento** | I token massimi del ragionamento (vuoto o 0 = nessun limite). | Limita i ragionamenti lunghi. |
+| **Token massimi di ragionamento** (`reasoning_budget_tokens`) | I token massimi del ragionamento (vuoto o 0 = nessun limite). | Limita i ragionamenti lunghi. |
 | **Temperatura** | Casualità; 0 = sempre la parola più probabile (ripetibile). | Il valore del modello; più bassa per compiti esatti. |
 | **Top-p / Top-k / Min-p** | Quali parole candidate si tengono (massa di probabilità / numero fino a 64 / soglia relativa). | I valori del modello. |
 | **Penalità di ripetizione / presenza / frequenza** | Allontanano dal ripetere parole. | 1,0 / 0 / 0 (spente) salvo il modello vada in loop. |
 | **Seed** | Un seed fisso ripete la stessa risposta. | Vuoto = casuale. |
 | **Stringhe di stop** | Fino a 4, una per riga. | |
-| **Token massimi** | La risposta più lunga (vuoto = fino alla fine). | |
+| **Token massimi della risposta** (`max_tokens`) | La risposta più lunga, ragionamento escluso (vuoto = fino alla fine). | |
 | **Prompt di sistema** | Istruzioni lette prima della conversazione. | |
 | **Formato della risposta** | Testo, oggetto JSON o schema JSON: la risposta si valida e si rigenera se non passa (fino a 2 volte, `structured_retries`); il ritentativo riceve l'errore e il punto in cui la risposta si è rotta, mai il testo scartato, e il ragionamento scorre mentre la risposta resta trattenuta fino al controllo. | |
 | **Quando il contesto è pieno** | *Ferma al limite*, *Finestra scorrevole* (toglie i turni più vecchi, tiene prompt di sistema, primo messaggio e turni recenti), *Compatta* (alla soglia il modello riassume una volta la parte centrale). | Finestra scorrevole per le chat, Compatta per i lavori lunghi. |
