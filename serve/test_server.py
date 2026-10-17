@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -2903,6 +2904,34 @@ class WebApp(unittest.TestCase):
                 code, ctype, _ = self.get(path)
                 self.assertEqual(code, 200)
                 self.assertIn(want, ctype)
+
+    def test_logs_tab_is_on_the_page_and_its_files_are_served(self):
+        """The LOGS tab (web/reqlog.js, web/reqlog.css): the fifth tab, its panel, its files, and its words in both languages."""
+        code, ctype, body = self.get("/")
+        html = body.decode("utf-8")
+        for needle in ('data-tab="logs"', 'id="tab-btn-logs"', 'id="view-logs"', 'src="web/reqlog.js"', 'href="web/reqlog.css"',
+                       'id="rl-pause"', 'id="rl-clear"', 'id="rl-save"', 'id="rl-q"', 'id="rl-prev"', 'id="rl-next"'):
+            self.assertIn(needle, html)
+        self.assertEqual(html.count('class="st-tab"'), 5)
+        for path, want in (("/web/reqlog.js", "javascript"), ("/web/reqlog.css", "text/css")):
+            with self.subTest(path=path):
+                code, ctype, _ = self.get(path)
+                self.assertEqual(code, 200)
+                self.assertIn(want, ctype)
+        script = self.get("/web/reqlog.js")[2].decode("utf-8")
+        for endpoint in ("api/reqlog?after=", "api/reqlog/export?format=", "api/reqlog/clear"):
+            self.assertIn(endpoint, script)
+        self.assertIn('"logs"', self.get("/web/app.js")[2].decode("utf-8"))               # in TABS: arrow keys and showTab
+        words = (ROOT / "serve" / "web" / "i18n.js").read_text(encoding="utf-8")
+        en, it = words.split("\n  it: {")
+        keys = lambda text: set(re.findall(r'"(rl\.[\w.]+|tab\.logs)"\s*:', text))
+        self.assertEqual(keys(en), keys(it))                                              # English and Italian say the same things
+        self.assertIn("tab.logs", keys(en))
+        used = set(re.findall(r'data-i18n(?:-label|-ph|-title)?="(rl\.[\w.]+|tab\.logs)"', html))
+        used |= {k for k in re.findall(r'\bt\("(rl\.[\w.]+)"', script) if not k.endswith(".")}      # t("rl.k." + kind) is a family
+        used |= {f"rl.s.{k}" for k in ("running", "done", "error", "cancelled")} | {f"rl.c.{k}" for k in ("live", "paused", "down", "off", "key")}
+        used |= {f"rl.k.{k}" for k in ("request", "reasoning", "content", "repair", "timing", "finish", "cancel", "error", "gpu", "engine", "server")}
+        self.assertFalse(used - keys(en), sorted(used - keys(en)))                        # every word the page asks for exists
 
     def test_only_the_app_files_are_served(self):
         for path in ("/web/..%2Fserver.py", "/web/index.html", "/web/test.py", "/fonts/..%2F..%2Fsetup.py",

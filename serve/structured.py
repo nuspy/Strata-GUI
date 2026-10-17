@@ -1,7 +1,8 @@
 """JSON response formats at the HTTP boundary: prompt once, validate before delivery.
 
 The native engine has no grammar decoder (nothing constrains the sampling to the schema), so the server validates:
-an answer that fails is generated again with the error fed back (server.structured_chunks, 2 retries by default,
+an answer that fails is generated again with the error and where it broke fed back, never the rejected text
+(structured_repair.py; server.structured_chunks, 2 retries by default,
 "strata_structured_retries" per request, "structured_retries" in the config), and one that still fails is an error,
 never returned as successful structured output.  The final chunk says {"attempts": n, "constrained": false}.
 

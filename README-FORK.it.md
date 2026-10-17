@@ -340,7 +340,7 @@ torna a questi.
 | **Stringhe di stop** | Fino a 4, una per riga. | |
 | **Token massimi** | La risposta più lunga (vuoto = fino alla fine). | |
 | **Prompt di sistema** | Istruzioni lette prima della conversazione. | |
-| **Formato della risposta** | Testo, oggetto JSON o schema JSON: la risposta si valida e si rigenera se non passa (fino a 2 volte, `structured_retries`). | |
+| **Formato della risposta** | Testo, oggetto JSON o schema JSON: la risposta si valida e si rigenera se non passa (fino a 2 volte, `structured_retries`); il ritentativo riceve l'errore e il punto in cui la risposta si è rotta, mai il testo scartato, e il ragionamento scorre mentre la risposta resta trattenuta fino al controllo. | |
 | **Quando il contesto è pieno** | *Ferma al limite*, *Finestra scorrevole* (toglie i turni più vecchi, tiene prompt di sistema, primo messaggio e turni recenti), *Compatta* (alla soglia il modello riassume una volta la parte centrale). | Finestra scorrevole per le chat, Compatta per i lavori lunghi. |
 | **Compatta al / messaggi recenti tenuti / token per la risposta** | La soglia (50-95%), i turni tenuti integri (1-64), lo spazio per la risposta. | 80% / 4 / 4.096. |
 | **Mostra il ragionamento**, **Strumenti MCP**, **Proiezione sperimentale della velocità** | Visualizzazione, gli strumenti dei server MCP, il vettore di controllo del motore. | |

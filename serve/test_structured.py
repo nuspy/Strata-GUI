@@ -97,7 +97,9 @@ class Structured(unittest.TestCase):
                 self.assertEqual(reply["error"]["code"], "structured_output_failed")
                 _, raw = self.chat(script, stream=True)
                 self.assertIn('"structured_output_failed"', raw)
-                self.assertNotIn('"delta"', raw)
+                deltas = [json.loads(x[6:])["choices"][0]["delta"] for x in raw.splitlines() if x.startswith("data: {\"id\"")]
+                self.assertFalse([d for d in deltas if d.get("content")], "content of a rejected try reached the client")
+                self.assertNotIn(script, raw)
                 self.assertIn("data: [DONE]", raw)
 
     def test_object_mode_strict_json_and_truncation(self):
@@ -142,12 +144,16 @@ class Structured(unittest.TestCase):
                     content = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks)
                     self.assertNotIn("Sure!", content)
                     self.assertEqual(json.loads(content), {"answer": 4})
-                    self.assertEqual(chunks[-1]["strata_structured"], {"attempts": 2, "constrained": False})
+                    self.assertEqual(chunks[-1]["strata_structured"]["attempts"], 2)
+                    self.assertEqual(chunks[-1]["strata_structured"]["constrained"], False)
+                    self.assertEqual([d["attempt"] for d in chunks[-1]["strata_structured"]["discarded"]], [1])
                 else:
                     self.assertEqual(json.loads(reply["choices"][0]["message"]["content"]), {"answer": 4})
-                prompt = self.tok.decode(self.engine.last_prompt)    # the second attempt saw the first and why
-                self.assertIn("Sure! Here is the plan.", prompt)
-                self.assertIn("Your answer was rejected", prompt)
+                    self.assertEqual(reply["strata_structured"]["attempts"], 2)
+                # the second attempt is told what was wrong and where, never shown the rejected text again
+                prompt = self.tok.decode(self.engine.last_prompt)
+                self.assertNotIn("Sure! Here is the plan.", prompt)
+                self.assertIn("Your previous answer was rejected: model did not return valid JSON", prompt)
         self.assertEqual(self.chat(response_format=fmt, strata_structured_retries=9)[0], 400)
 
     @unittest.skipUnless(HAVE_JSONSCHEMA, "jsonschema is not installed")

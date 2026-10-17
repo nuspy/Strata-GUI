@@ -24,7 +24,7 @@ this PC only. The details and every setting are in [docs/DETAILS.md](docs/DETAIL
   your network, and the server then warns when no API key is set.
 - **API key.** `"api_key"` in the run config (or `STRATA_API_KEY`) is required on `/v1/*` and on every endpoint
   that shows the model's state, requests or answers (`/status`, `/metrics`, `/settings`, `/mcp`, `/props`, `/slots`,
-  `/api/requests`, `/config`) and on every `POST`. It is compared in constant time. Set one before you open the
+  `/api/requests`, `/api/reqlog`, `/config`) and on every `POST`. It is compared in constant time. Set one before you open the
   server to your network or put a tunnel in front of it.
 - **Host check (DNS rebinding, 0.1.38).** Without an API key the server answers only requests whose `Host` is a name
   it knows (`localhost`, an IP address, the address it listens on and, when it listens beyond this PC, this PC's
@@ -40,5 +40,8 @@ this PC only. The details and every setting are in [docs/DETAILS.md](docs/DETAIL
   that ask for them. They run with your user's rights, and the model decides when to call them.
 - **The request monitor** (`/api-monitor`, which keeps the last prompts and answers in memory) is off unless
   `"api_monitor": true` is set.
+- **The request log** (`/api/reqlog`, the LOGS tab) is on by default and keeps every request's body, reasoning and
+  answer in memory, up to `"request_log_mib"` (32 MiB). It is never written to disk and is served under the same API
+  key and host checks as the rest; `"request_log": false` turns it off.
 
 Strata has not had an outside security audit yet.

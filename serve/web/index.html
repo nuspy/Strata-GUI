@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="web/tokens.css">
 <link rel="stylesheet" href="web/components.css">
 <link rel="stylesheet" href="web/app.css">
+<link rel="stylesheet" href="web/reqlog.css">
 <script>
   // the theme before the first paint: the saved choice, else the system's
   try {
@@ -29,6 +30,8 @@
       <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-layers"/></svg><span class="tab-long" data-i18n="tab.loader">Loader</span><span class="tab-short" data-i18n="tab.loader.short" aria-hidden="true">Loader</span></button>
     <button class="st-tab" role="tab" id="tab-btn-about" aria-controls="view-about" aria-selected="false" data-tab="about">
       <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-info"/></svg><span data-i18n="tab.about">About</span></button>
+    <button class="st-tab" role="tab" id="tab-btn-logs" aria-controls="view-logs" aria-selected="false" data-tab="logs">
+      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-list"/></svg><span data-i18n="tab.logs">LOGS</span></button>
   </nav>
   <span class="st-header__spacer"></span>
   <span class="st-pill" id="pill" data-state="idle" role="status" aria-live="polite">
@@ -233,6 +236,50 @@
       </div>
     </div>
   </section>
+  <!-- ============================ LOGS (web/reqlog.js): what the server received, the model wrote and what happened ============================ -->
+  <section class="view view--logs" id="view-logs" role="tabpanel" aria-labelledby="tab-btn-logs" hidden>
+    <div class="rl" id="rl">
+      <div class="rl-bar" id="rl-bar" role="toolbar" data-i18n-label="rl.tools" aria-label="Log tools">
+        <div class="rl-group rl-actions">
+          <button type="button" class="st-btn st-btn--secondary rl-pause" id="rl-pause" data-paused="false">
+            <svg class="st-icon" aria-hidden="true"><use id="rl-pause-icon" href="web/sprite.svg#i-pause"/></svg><span id="rl-pause-text" data-i18n="rl.pause">Pause</span><span class="rl-count" id="rl-count" hidden></span></button>
+          <button type="button" class="st-btn st-btn--secondary rl-iconbtn" id="rl-clear" data-i18n-title="rl.clear.title" data-i18n-label="rl.clear.title" title="Clear the log" aria-label="Clear the log">
+            <svg class="st-icon" aria-hidden="true"><use href="web/sprite.svg#i-trash"/></svg><span class="rl-sr" data-i18n="rl.clear">Clear</span></button>
+          <button type="button" class="st-btn st-btn--secondary rl-save" id="rl-save" data-i18n-title="rl.save.title" title="Save everything the server keeps as a file">
+            <svg class="st-icon" aria-hidden="true"><use href="web/sprite.svg#i-download"/></svg><span class="rl-lbl" data-i18n="rl.save">Save log</span></button>
+          <select class="st-input rl-select" id="rl-format" data-i18n-label="rl.format" aria-label="File format">
+            <option value="text" data-i18n="rl.f.text">Text</option><option value="jsonl" data-i18n="rl.f.jsonl">JSONL</option></select>
+        </div>
+        <div class="rl-group rl-find" role="search">
+          <input class="st-input rl-q" id="rl-q" type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 data-i18n-ph="rl.find.ph" placeholder="Find" data-i18n-label="rl.find" aria-label="Find in the log" aria-describedby="rl-found">
+          <button type="button" class="st-btn st-btn--secondary rl-iconbtn rl-prev" id="rl-prev" data-i18n-title="rl.prev" data-i18n-label="rl.prev" title="Previous match" aria-label="Previous match">
+            <svg class="st-icon" aria-hidden="true"><use href="web/sprite.svg#i-chevron"/></svg></button>
+          <button type="button" class="st-btn st-btn--secondary rl-iconbtn rl-next" id="rl-next" data-i18n-title="rl.next" data-i18n-label="rl.next" title="Next match" aria-label="Next match">
+            <svg class="st-icon" aria-hidden="true"><use href="web/sprite.svg#i-chevron"/></svg></button>
+          <span class="rl-found" id="rl-found" aria-live="polite"></span>
+        </div>
+      </div>
+      <div class="rl-status" id="rl-status">
+        <span class="rl-conn" id="rl-conn" data-state="live"></span>
+        <span class="rl-events" id="rl-events"></span>
+        <span class="rl-msg" id="rl-msg" role="status" aria-live="polite"></span>
+      </div>
+      <p class="rl-notice" id="rl-notice" hidden></p>
+      <div class="rl-body">
+        <div class="rl-scroll" id="rl-scroll" tabindex="0" role="region" data-i18n-label="rl.region" aria-label="Request log">
+          <p class="rl-empty" id="rl-empty" data-i18n="rl.empty">No requests yet. They appear here as they arrive.</p>
+          <div class="rl-stream" id="rl-stream"></div>
+        </div>
+        <button type="button" class="st-btn st-btn--primary rl-latest" id="rl-latest" hidden>
+          <svg class="st-icon" aria-hidden="true"><use href="web/sprite.svg#i-arrow-down"/></svg><span data-i18n="rl.latest">Latest</span></button>
+      </div>
+      <div class="st-card rl-off" id="rl-off" hidden>
+        <span class="card-title" data-i18n="rl.off.title">The request log is off</span>
+        <p data-i18n="rl.off.text"></p>
+      </div>
+    </div>
+  </section>
 </main>
 
 <!-- ============================ Sampling drawer ============================ -->
@@ -372,5 +419,6 @@
 <script src="web/i18n.js"></script>
 <script src="web/loader.js"></script>
 <script src="web/app.js"></script>
+<script src="web/reqlog.js"></script>
 </body>
 </html>

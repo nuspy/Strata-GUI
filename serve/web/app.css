@@ -417,7 +417,9 @@ select.st-input { width: 100%; min-width: 0; }
 .st-drawer { padding-bottom: env(safe-area-inset-bottom); }
 .st-drawer__body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 
-/* ---------------------------------------------------------------- header on phones: the four tabs fit at 360 px */
+/* five tabs: between the phone bar and a wide window the header has room for the words only (no icons) */
+@media (min-width: 521px) and (max-width: 820px) { .st-tab .st-icon { display: none; } }
+/* ---------------------------------------------------------------- header on phones: the five tabs fit at 360 px */
 @media (max-width: 520px) {
   .st-header__brand { display: none; }
   .st-header .st-tabs { flex: 1; min-width: 0; }
@@ -443,7 +445,7 @@ select.st-input { width: 100%; min-width: 0; }
   .st-header__brand { display: inline; }
   .st-header .st-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0; border-radius: 0; border: 0;
                         border-top: 1px solid var(--st-line); background: var(--st-surface); display: grid;
-                        grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+                        grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px;
                         padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
   .st-tab { flex-direction: column; justify-content: center; height: 56px; gap: 3px; padding: 0 2px; font-size: 12px; min-width: 0; }
   .st-tab .st-icon { display: block; width: 20px; height: 20px; }

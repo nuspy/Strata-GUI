@@ -72,7 +72,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
 });
 
 let tab = "chat";
-const TABS = ["chat", "monitor", "loader", "about"];
+const TABS = ["chat", "monitor", "loader", "about", "logs"];
 function showTab(name) {
   tab = TABS.includes(name) ? name : "chat";
   for (const b of document.querySelectorAll(".st-tab")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
@@ -82,6 +82,7 @@ function showTab(name) {
   if (tab === "monitor") loadMcp();
   if (tab === "about") { loadConfig(); loadLoader(); loadPrefs(); }
   if (tab === "loader") loadLoader();
+  if (typeof logsTab === "function") logsTab(tab === "logs");   // web/reqlog.js: poll only while the LOGS tab is shown
   if (lastMetrics) render(lastMetrics);
 }
 // arrow keys move between the tabs (the tablist pattern)

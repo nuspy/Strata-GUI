@@ -870,7 +870,8 @@ print(r.choices[0].message.content)
 - **Model settings in the web page (0.1.39, #564).** The About tab's Model settings card shows and changes a few of
   the keys above in `strata-<model>.json`: the `sampling` defaults (temperature, top_p, top_k, min_p),
   `reasoning_budget_tokens`, `fit_max_tokens`, `anthropic_thinking`, `effort_position`, `aliases`, `idle_unload_s`,
-  `lazy_load`, `engine_silence_s`, `api_monitor`, `open_browser` and `--vram-reserve-mib`. An empty field removes the
+  `lazy_load`, `engine_silence_s`, `api_monitor`, `request_log`, `request_log_mib`, `open_browser` and
+  `--vram-reserve-mib`. An empty field removes the
   key (its default). Every other key of the file stays as it is, the earlier file is kept as
   `strata-<model>.json.bak`, and the model uses the change from its next start. Only Strata's own page can save
   (JSON, the API key when one is set, as for the Chat settings); the network, key, MCP and program keys are not
@@ -1946,15 +1947,30 @@ llama.cpp's `json_schema` send. A root that also allows an array, string, number
 "jsonschema>=4.23,<5"`; setup does not add it); without it the answer is only checked to be one JSON object, and the
 server says so once.
 
-This is **schema prompting followed by server validation**, not grammar-constrained decoding. One generation
-is made per request, with no hidden retry. Successful responses contain a validated JSON object. Malformed JSON,
-duplicate keys, non-finite numbers, schema violations and incomplete generations return **502** with
-`error.code: structured_output_failed`; invalid request schemas return **400**. JSON formats combined with
-tools/MCP are refused explicitly. Without `response_format`, ordinary text and tool behavior stays the same.
+This is **schema prompting followed by server validation**, not grammar-constrained decoding. An answer that is
+not valid JSON or fails the schema is asked for again, up to `structured_retries` more times (default 2, config key,
+or `strata_structured_retries` 0-5 in the request); an answer cut by `max_tokens` is not asked again. The new try is
+the same request plus ONE more user message: the validator's error first, then where the answer broke (a JSON
+pointer such as `/implicit_syllabus/48`), any list entry or sentence that was written over and over (quoted once,
+with how many times and which entries) and the keys that were already produced, with the instruction to write
+nothing twice. The rejected text itself is never sent back, since a model that reads an entry written hundreds of
+times tends to write it again. Successful responses contain a validated JSON object. Malformed JSON,
+duplicate keys, non-finite numbers, schema violations and incomplete generations that are still wrong after the last
+try return **502** with `error.code: structured_output_failed`; invalid request schemas return **400**. JSON formats
+combined with tools/MCP are refused explicitly. Without `response_format`, ordinary text and tool behavior stays the
+same. `POST /v1/responses` checks a structured answer once and does not ask again; `/v1/messages` has no structured
+output.
 
-Structured SSE buffers the answer while sending keep-alive comments. It emits content only after validation,
-then usage/timings and `[DONE]`; failures emit an SSE error and `[DONE]` without invalid content deltas.
-`/v1/status.structured_output` advertises the formats, validation method and buffered streaming behavior.
+Structured SSE holds back only the **content**, while sending keep-alive comments. The reasoning
+(`reasoning_content`) goes to the client as it is written, also for the later tries. The content is emitted only
+after validation, then usage/timings and `[DONE]`; failures emit an SSE error and `[DONE]` without invalid content
+deltas. A try that was rejected and will be redone is announced by a chunk with an empty `delta` and
+`"strata_structured": {"attempt": 1, "discarded": true, "reason": "...", "retrying": true}`; the final chunk's
+`strata_structured` says `{"attempts": 2, "constrained": false, "discarded": [{"attempt": 1, "reason": "..."}]}`
+(`discarded` only when there was one). A non-streamed answer holds only the last try's content and reasoning, and
+carries the same `strata_structured`. `/v1/status.structured_output` advertises the formats and validation method;
+`content_buffered: true` and `reasoning_streamed: true` say what is held and what is streamed, and
+`stream_buffered: true` (kept for older clients) means that the validated answer is held until the check.
 
 ### API request monitor
 
@@ -1972,6 +1988,32 @@ with **262,144 characters per input/output/reasoning/response field** and visibl
 responses are unaffected. Headers are not recorded, and the monitor key is kept in this tab's session storage.
 Treat request history as sensitive input/output when exposing Strata on a network: set an API key as above.
 The page uses relative URLs and works through the existing host binding or a reverse proxy.
+
+### Request log (the LOGS tab's data)
+
+On by default, in memory only (never written to disk or sent anywhere): `"request_log": false` in
+`strata-<model>.json` turns it off, `"request_log_mib"` is its budget in MiB of text (default 32; when it is full the
+oldest events go and the log says how many). For every request of `/v1/chat/completions`, `/v1/responses` and
+`/v1/messages` it keeps, in order and with the time of each: `request` (endpoint, client, stream, the settings
+that were sent such as model, temperature, reasoning, `response_format`, `max_tokens`, and the whole body as received,
+re-indented; never a header or the API key), `reasoning` and `content` as they were written (with the `attempt` of a
+structured request, the discarded tries included), `attempt` (ok, error, finish reason), `repair` (the exact message
+that asked for the next try, with its path and repetition), `timing` (prompt tokens, cached tokens, prefill tokens
+and seconds, first token, tokens/s), `finish` (finish reason, usage, engine timings, duration, HTTP status), `cancel`
+(the client left) and `error`. Beside them: `gpu` (the memory, load and temperature the Monitor sampler already has,
+at the start and end of a request and about every 5 s while one runs; nothing without a reading), `engine` (the
+engine's new log lines, with `level`) and `server` (the lines this window prints).
+
+- `GET /api/reqlog?after=<id>&max_chars=<n>`: `{"enabled", "epoch", "last", "events": [{"id", "t", "req", "kind",
+  "data", "text"}], "skipped", "dropped": {"events", "chars"}, "capacity_chars", "held_chars"}`; events newer than
+  `after`, the newest ones only when more than `max_chars` wait (`skipped` counts the rest). `epoch` changes when the
+  log is cleared. With the log off: `"enabled": false` and no events (HTTP 200).
+- `GET /api/reqlog/export?format=text|jsonl`: everything kept, as a download named
+  `strata-requests-YYYYmmdd-HHMMSS.log` (readable text) or `.jsonl` (a header line, then one event per line).
+- `POST /api/reqlog/clear` (JSON, from Strata's own page): `{"cleared": true}`.
+
+They use the same API-key and host checks as `/api/requests`. `/v1/status.request_log` says whether it is on and its
+budget in characters.
 
 ### Prompt buffers: `bo` shares `emb` (#1454)
 

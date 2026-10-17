@@ -336,7 +336,7 @@ Qwen's generic 0.6 / 0.95 / 20 (the drawer says so). *Model defaults* goes back 
 | **Stop strings** | Up to 4, one per line. | |
 | **Max tokens** | The longest answer (empty = until done). | |
 | **System prompt** | Instructions read before the conversation. | |
-| **Answer format** | Text, JSON object, or a JSON schema: the answer is validated and regenerated on failure (up to 2 times, `structured_retries`). | |
+| **Answer format** | Text, JSON object, or a JSON schema: the answer is validated and regenerated on failure (up to 2 times, `structured_retries`); the retry is told the error and where the answer broke, never the rejected text, and the reasoning streams while the answer is held until it is checked. | |
 | **When the context is full** | *Stop at the limit*, *Rolling window* (drops the oldest turns, keeps the system prompt, the first message and the recent turns), *Compact* (at the threshold the model summarizes the middle once). | Rolling for chats, Compact for long work. |
 | **Compact at / recent messages kept / tokens kept for the answer** | The compaction threshold (50-95%), the turns kept verbatim (1-64), the room for the reply. | 80% / 4 / 4,096. |
 | **Show thinking**, **MCP tools**, **Experimental speed projection** | Display, the MCP servers' tools, the engine's control vector. | |

@@ -64,6 +64,8 @@ from serve import model_list  # noqa: E402
 from serve import logit_bias as bias_api  # noqa: E402
 from serve.winjob import contain  # noqa: E402
 from serve.structured import StructuredOutputError, prepare_format, validated_json  # noqa: E402
+from serve.structured_repair import build_repair  # noqa: E402
+from serve import reqlog as reqlog_api  # noqa: E402
 from serve import responses as responses_api  # noqa: E402
 from serve.responses import ResponsesError, error_body as responses_error_body  # noqa: E402
 
@@ -2808,6 +2810,115 @@ def slot_save_dir(value, base: str | None = None) -> str:
         raise ValueError(f"slot_save_path {path} is not a directory")
     return path
 
+REQLOG_GPU_EVERY_S = 5.0                    # the request log's hardware reading while a request runs
+REQLOG_PARAMS = ("model", "temperature", "top_p", "top_k", "min_p", "seed", "max_tokens", "max_completion_tokens",
+                 "max_output_tokens", "stop", "stop_sequences", "stream", "presence_penalty", "frequency_penalty",
+                 "repetition_penalty", "logprobs", "n", "tool_choice", "parallel_tool_calls", "enable_thinking",
+                 "strata_structured_retries", "strata_prefix", "strata_mcp")
+_PROGRESS_LINE = re.compile(r"\[strata\] (?:reading the prompt: |(?:thinking|answering|writing a tool call[^:]*|"
+                            r"tool call complete): \d+ of )")
+
+
+def _plain(value, depth=0):
+    """`value` if it is short and made of scalars (a number, text, a short list or object of them), else None."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= 200 else value[:200] + "..."
+    if depth < 2 and isinstance(value, (list, tuple)) and len(value) <= 16:
+        return [_plain(v, depth + 1) for v in value]
+    if depth < 2 and isinstance(value, dict) and len(value) <= 16:
+        return {str(k): _plain(v, depth + 1) for k, v in value.items()}
+    return None
+
+
+def reqlog_params(req: dict) -> dict:
+    """The request's settings for the request log: the sampling and length fields, anything about reasoning or
+    thinking, the shape of the format and the number of messages and tools.  Scalars only; never the messages."""
+    out = {}
+    for key, value in req.items():
+        low = str(key).lower()
+        if key in REQLOG_PARAMS or "reason" in low or "think" in low or "effort" in low:
+            if (plain := _plain(value)) is not None or value is None:
+                out[key] = plain
+    fmt = req.get("response_format")
+    if isinstance(fmt, dict):
+        schema = fmt.get("json_schema") if isinstance(fmt.get("json_schema"), dict) else {}
+        out["response_format"] = {"type": fmt.get("type"), **({"name": schema["name"]} if schema.get("name") else {})}
+    text = req.get("text")
+    if isinstance(text, dict) and isinstance(text.get("format"), dict):
+        out["text.format"] = text["format"].get("type")
+    for key in ("messages", "input", "tools"):
+        if isinstance(req.get(key), (list, tuple)):
+            out[key + "_count"] = len(req[key])
+    return out
+
+
+class EngineLogTail:
+    """The engine's log (its stderr goes to a file) read on from where it was last read, for the request log.  A new
+    start of the engine begins again at the start of its own lines."""
+    READ_MAX = 1 << 20                                  # at most the last MiB of new lines per read
+    LINE_MAX = 2000
+
+    def __init__(self):
+        self.key, self.pos = None, 0
+        self.lock = threading.Lock()
+
+    def poll(self, path, start) -> list[str]:
+        with self.lock:
+            if self.key != (path, start):
+                self.key, self.pos = (path, start), start
+            try:
+                size = os.path.getsize(path)
+                if size < self.pos:                     # the log was emptied or replaced
+                    self.pos = 0
+                if size - self.pos > self.READ_MAX:
+                    self.pos = size - self.READ_MAX
+                with open(path, "rb") as f:
+                    f.seek(self.pos)
+                    data = f.read(size - self.pos)
+            except OSError:
+                return []
+            end = data.rfind(b"\n") + 1                 # whole lines only: the rest is read next time
+            self.pos += end
+        lines = (x.strip() for x in data[:end].decode("utf-8", "replace").splitlines())
+        return [x[:self.LINE_MAX] for x in lines if x]
+
+
+def engine_line_level(line: str) -> str:
+    low = line.lower()
+    if low.startswith("err") or re.search(r"\b(error|fatal|failed|exception)\b", low):
+        return "error"
+    return "warn" if re.search(r"\bwarn", low) else "info"
+
+
+class LogTee:
+    """A text stream that also hands each complete line to the request log as a `server` event.  main() puts it on
+    stdout and stderr; the periodic progress lines of a running request are left out (the log has the timings)."""
+
+    def __init__(self, stream, log, level: str):
+        self.stream, self.log, self.level, self.pending = stream, log, level, ""
+        self.lock = threading.Lock()
+
+    def write(self, text):
+        n = self.stream.write(text)
+        try:
+            with self.lock:
+                self.pending += text if isinstance(text, str) else ""
+                *lines, self.pending = self.pending.split("\n")
+                self.pending = self.pending[-4096:]
+            for line in lines:
+                line = line.rstrip("\r").strip()
+                if line and not _PROGRESS_LINE.match(line):
+                    self.log.add(None, "server", {"level": self.level}, line[:4000])
+        except Exception:  # noqa: BLE001 - the log must never stop a print
+            pass
+        return n
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
 class Service:
     def __init__(self, engine: Engine, tokenizer, template: ChatTemplate, model_name: str = "qwen3.8-flash-next",
                  vision: Vision | None = None, sampling_defaults: dict | None = None,
@@ -2855,6 +2966,13 @@ class Service:
         self.api_monitor = False
         self.api_requests = collections.deque(maxlen=100)  # bounded I/O in memory; no headers or API keys
         self.request_trace = threading.local()
+        # the LOGS tab's record (serve/reqlog.py): every request of the three APIs, the reasoning and answer as they
+        # are written, every structured try, the timings and the hardware.  In memory only, on unless the config's
+        # "request_log" is false; "request_log_mib" is its budget
+        self.reqlog = reqlog_api.RequestLog()
+        self.reqlog_inflight = 0
+        self.reqlog_gpu_at = 0.0
+        self.engine_tail = EngineLogTail()
         self.history = collections.deque(maxlen=500)    # the last finished requests, newest last (GET /metrics)
         # since the server started (the Monitor's totals, issue #35)
         self.totals = {"since": time.time(), "requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0,
@@ -3280,6 +3398,58 @@ class Service:
         self.request_trace.record = record
         return record
 
+    def reqlog_started(self, rid):
+        with self.status_lock:
+            self.reqlog_inflight += 1
+        self.reqlog_gpu(rid)
+
+    def reqlog_finished(self, rid):
+        with self.status_lock:
+            self.reqlog_inflight = max(0, self.reqlog_inflight - 1)
+        self.reqlog_gpu(rid)
+
+    def reqlog_tick(self):
+        """While a request runs: the hardware reading about every REQLOG_GPU_EVERY_S, and the engine's new log lines."""
+        if self.reqlog_inflight > 0 and time.monotonic() - self.reqlog_gpu_at >= REQLOG_GPU_EVERY_S:
+            self.reqlog_gpu(None)
+            self.reqlog_poll_engine()
+
+    def reqlog_gpu(self, rid=None):
+        """One `gpu` event from the sampler's last reading (serve/telemetry.py); nothing without one."""
+        log = self.reqlog
+        tel = getattr(self, "telemetry", None)
+        if not log.enabled or tel is None:
+            return
+        try:
+            hw = tel.snapshot().get("now") or {}
+        except Exception:  # noqa: BLE001 - a telemetry hiccup is not the request's
+            return
+
+        def scaled(v, unit, digits=0):
+            return round(v / unit, digits) if isinstance(v, (int, float)) else None
+        data = {"gpu_used_mib": scaled(hw.get("gpu_mem_used"), 2 ** 20), "gpu_total_mib": scaled(hw.get("gpu_mem_total"), 2 ** 20),
+                "gpu_util_pct": hw.get("gpu_util"), "gpu_temp_c": hw.get("gpu_temp"), "gpu_power_w": hw.get("gpu_power")}
+        data = {k: v for k, v in data.items() if v is not None}
+        if not data:
+            return
+        data.update({k: v for k, v in (("ram_used_gib", scaled(hw.get("ram_used"), 2 ** 30, 1)),
+                                       ("ram_total_gib", scaled(hw.get("ram_total"), 2 ** 30, 1))) if v is not None})
+        self.reqlog_gpu_at = time.monotonic()
+        log.add(rid, "gpu", dict(data, in_flight=self.reqlog_inflight))
+
+    def reqlog_poll_engine(self):
+        """The engine's new log lines as `engine` events (nothing for an engine with no log file)."""
+        path, start = getattr(self.engine, "log_path", None), getattr(self.engine, "log_start", None)
+        if not self.reqlog.enabled or not path or start is None:
+            return
+        for line in self.engine_tail.poll(path, start):
+            self.reqlog.add(None, "engine", {"level": engine_line_level(line)}, line)
+
+    def reqlog_view(self, after=0, max_chars=2 << 20) -> dict:
+        """GET /api/reqlog."""
+        self.reqlog_poll_engine()
+        return self.reqlog.since(after, max_chars)
+
     def request_records(self, request_id=None):
         with self.status_lock:
             records = list(self.api_requests)
@@ -3395,7 +3565,11 @@ class Service:
             "service": "strata", "model": self.model,
             "loaded": self.loaded(), "auto_load": hasattr(self.engine, "restart"),
             "structured_output": {"formats": ["json_object", "json_schema"], "method": "prompt_and_validate",
-                                  "constrained_decoding": False, "stream_buffered": True},
+                                  "constrained_decoding": False,
+                                  # stream_buffered (older clients read it): the validated answer is held until the
+                                  # check.  Only the content is held; the reasoning is streamed as it arrives
+                                  "stream_buffered": True, "content_buffered": True, "reasoning_streamed": True},
+            "request_log": {"enabled": self.reqlog.enabled, "capacity_chars": self.reqlog.max_chars},
             "engine": (getattr(self.engine, "info", {}) or {}).get("version"),
             "started": int(self.started_at), "uptime_s": int(time.time() - self.started_at),
             "cache_max_tokens": ctx,
@@ -4420,6 +4594,10 @@ def openai_collect(chunks) -> dict:
             continue
         if c.get("strata_mcp"):
             mcp.append(c["strata_mcp"])
+        if (c.get("strata_structured") or {}).get("discarded") is True:
+            content.clear()                        # a structured try that was rejected: the answer is the last one's
+            reasoning.clear()
+            continue
         d = c["choices"][0]["delta"]
         content.append(d.get("content") or "")
         reasoning.append(d.get("reasoning_content") or "")
@@ -4446,6 +4624,8 @@ def openai_collect(chunks) -> dict:
            "usage": last["usage"]}
     if last.get("timings"):
         out["timings"] = last["timings"]
+    if last.get("strata_structured"):
+        out["strata_structured"] = last["strata_structured"]
     return out
 
 
@@ -4463,13 +4643,39 @@ def structured_retries(req: dict, default: int = STRUCTURED_RETRIES) -> int:
     return v
 
 
-def structured_chunks(chunks, validator, regenerate=None, retries: int = 0):
+def repair_summary(repair) -> str:
+    """The short part of a rejected try's log line that says where it broke and what it repeated."""
+    out = f"at {repair.path}" if not repair.valid_json else "valid JSON, failed the schema"
+    rep = repair.repeat
+    if rep:
+        text = rep["text"] if len(rep["text"]) <= 48 else rep["text"][:45].rstrip() + "..."
+        out += f'; "{text}" written {rep["count"]} times'
+    return out
+
+
+def structured_chunks(chunks, validator, regenerate=None, retries: int = 0, note=None):
     """Buffer structured streams so a client never receives unvalidated content.  The engine cannot constrain its
     sampling to a schema, so an answer that is not valid JSON or fails the schema is generated again with the error
-    fed back (regenerate(error, bad_text) -> the next attempt's chunks), up to `retries` more times; an answer cut by
-    max_tokens is not retried (a bigger budget is what it needs).  The final chunk says how many attempts it took
-    ("strata_structured": {"attempts": n, "constrained": false})."""
-    attempt = 0
+    fed back (regenerate(error, bad_text, repair) -> the next attempt's chunks; `repair` is structured_repair's
+    build_repair of the two, whose message is what the next attempt is asked), up to `retries` more times; an answer
+    cut by max_tokens is not retried (a bigger budget is what it needs).
+
+    Only the content is held back.  The reasoning goes to the client as it arrives, also for the retried attempts.
+    A rejected attempt that will be redone is announced by a chunk with an empty delta and "strata_structured":
+    {"attempt": n, "discarded": true, "reason": ..., "retrying": true}; its content is never sent.  The final chunk
+    says how many attempts it took ("strata_structured": {"attempts": n, "constrained": false}, and "discarded":
+    [{"attempt", "reason"}, ...] when there were any).  `note(kind, data, text, attempt)` is the request log's hook."""
+    attempt, discarded, ident, role, role_sent = 0, [], None, None, False
+
+    def mine(chunk):
+        return {**chunk, "id": ident["id"], "created": ident["created"]}
+
+    def opening():                                      # the role chunk goes out before anything else does
+        nonlocal role_sent
+        if not role_sent:
+            role_sent = True
+            yield mine(role)
+
     while True:
         buffered = []
         heartbeat = time.monotonic()
@@ -4477,7 +4683,19 @@ def structured_chunks(chunks, validator, regenerate=None, retries: int = 0):
             for chunk in chunks:
                 progress = chunk is not None and "prompt_progress" in chunk
                 if chunk is not None and not progress:
+                    if ident is None:
+                        ident, role = {"id": chunk["id"], "created": chunk["created"]}, chunk
                     buffered.append(chunk)  # a progress chunk carries no content: there is nothing in it to validate
+                    delta = chunk["choices"][0]["delta"]
+                    if note is not None:
+                        for kind in ("reasoning_content", "content"):
+                            if delta.get(kind):
+                                note(kind.split("_")[0], None, delta[kind], attempt + 1)
+                    if delta.get("reasoning_content"):
+                        yield from opening()
+                        yield mine(chunk)
+                        heartbeat = time.monotonic()
+                        continue
                 if chunk is None or progress or time.monotonic() - heartbeat >= 1:
                     heartbeat = time.monotonic()
                     yield chunk if progress else None
@@ -4485,22 +4703,40 @@ def structured_chunks(chunks, validator, regenerate=None, retries: int = 0):
             chunks.close()
         result = openai_collect(buffered)
         choice = result["choices"][0]
+        bad = choice["message"]["content"] or ""
         try:
             content = validated_json(choice["message"]["content"], validator, choice["finish_reason"])
         except StructuredOutputError as e:
-            if regenerate is None or attempt >= retries or choice["finish_reason"] != "stop":
+            again = regenerate is not None and attempt < retries and choice["finish_reason"] == "stop"
+            if note is not None:
+                note("attempt", {"attempt": attempt + 1, "ok": False, "error": str(e), "discarded": again,
+                                 "finish_reason": choice["finish_reason"], "usage": result.get("usage")}, "", None)
+            if not again:
                 raise
             attempt += 1
-            print(f"[strata] structured output: attempt {attempt} rejected ({e}); generating it again "
-                  f"({retries - attempt + 1} left)", flush=True)
-            chunks = regenerate(str(e), choice["message"]["content"] or "")
+            repair = build_repair(str(e), bad)
+            discarded.append({"attempt": attempt, "reason": str(e)})
+            print(f"[strata] structured output: attempt {attempt} rejected ({e}; {repair_summary(repair)}); generating "
+                  f"it again ({retries - attempt + 1} left)", flush=True)
+            if note is not None:
+                rep = repair.repeat
+                note("repair", {"attempt": attempt, "path": repair.path, "cut": repair.cut,
+                                "repeated": {"text": rep["text"], "count": rep["count"], "path": rep["path"]}
+                                if rep else None}, repair.message, None)
+            yield from opening()
+            yield {**mine(role), "choices": [{"index": 0, "delta": {}, "finish_reason": None}],
+                   "strata_structured": {"attempt": attempt, "discarded": True, "reason": str(e), "retrying": True}}
+            chunks = regenerate(str(e), bad, repair)
             continue
-        yield buffered[0]
-        delta = {"content": content}
-        if choice["message"].get("reasoning_content"):
-            delta["reasoning_content"] = choice["message"]["reasoning_content"]
-        yield {**buffered[0], "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
-        yield {**buffered[-1], "strata_structured": {"attempts": attempt + 1, "constrained": False}}
+        if note is not None:
+            note("attempt", {"attempt": attempt + 1, "ok": True, "discarded": False,
+                             "finish_reason": choice["finish_reason"], "usage": result.get("usage")}, "", None)
+        yield from opening()
+        yield {**mine(role), "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}]}
+        info = {"attempts": attempt + 1, "constrained": False}
+        if discarded:
+            info["discarded"] = discarded
+        yield {**mine(buffered[-1]), "strata_structured": info}
         return
 
 
@@ -4635,6 +4871,8 @@ def make_handler(svc: Service):
         protocol_version = "HTTP/1.0"                       # SSE ends by closing the connection
 
         record = None                                       # #332: this request's monitor record, if kept
+        rid = None                                          # this request's id in the request log (None: not logged)
+        rl = None                                           # what the request log keeps about it until it ends
         watch_done = None                                   # #430 #431: stops this request's disconnect watcher
         body_read = False                                   # whether a handler took this request's body
         DRAIN_SECONDS = 5                                   # the longest an unread body is read and dropped
@@ -4823,8 +5061,91 @@ def make_handler(svc: Service):
 
             threading.Thread(target=watch, daemon=True, name="strata-client-watch").start()
 
+        def _rl(self, kind, data=None, text="", attempt=None):
+            """The request log's entry for this request (nothing when it is not logged): streamed reasoning and
+            answer pieces are gathered, anything else is one event."""
+            rid = self.rid
+            if rid is None:
+                return
+            if kind in ("reasoning", "content"):
+                if text:
+                    if self.rl["first"] is None:
+                        self.rl["first"] = time.perf_counter()
+                    svc.reqlog.piece(rid, kind, text, attempt)
+            else:
+                svc.reqlog.add(rid, kind, data, text)
+
+        def _rl_begin(self, path, req):
+            """The `request` event: endpoint, client, settings and the body as it was received."""
+            if not svc.reqlog.enabled:
+                return
+            self.rid = svc.reqlog.new_request()
+            self.rl = {"t0": time.perf_counter(), "first": None, "finish": None, "usage": None, "timings": None,
+                       "status": None, "said": set()}
+            client = self.client_address
+            svc.reqlog.add(self.rid, "request", {
+                "endpoint": path, "method": self.command, "client": f"{client[0]}:{client[1]}",
+                "stream": bool(req.get("stream")), "params": reqlog_params(req)},
+                json.dumps(req, indent=2, ensure_ascii=False))
+            svc.reqlog_started(self.rid)
+
+        def _rl_finish(self, reason, usage, timings):
+            if reason:
+                self.rl["finish"] = reason
+            if usage:
+                self.rl["usage"] = usage
+            if timings:
+                self.rl["timings"] = timings
+
+        def _rl_once(self, key, kind, data):
+            if self.rid is not None and key not in self.rl["said"]:
+                self.rl["said"].add(key)
+                svc.reqlog.add(self.rid, kind, data)
+
+        def _rl_error(self, err):
+            if isinstance(err, dict):
+                message = str(err.get("message") or err)
+                self._rl_once(("error", message), "error", {"type": err.get("type") or err.get("code"),
+                                                            "message": message})
+
+        def _rl_end(self):
+            """The `timing` and `finish` events, then the closing hardware reading."""
+            rid, rl = self.rid, self.rl
+            if rid is None:
+                return
+            usage, timings = rl["usage"] or {}, rl["timings"] or {}
+            details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+            cached = details.get("cached_tokens")
+            if cached is None:
+                cached = usage.get("cache_read_input_tokens", timings.get("cache_n"))
+            prompt = usage.get("prompt_tokens")
+            if prompt is None and usage.get("input_tokens") is not None:
+                prompt = usage["input_tokens"] + (usage.get("cache_read_input_tokens") or 0)
+            ms = timings.get("prompt_ms")
+            timing = {"prompt_tokens": prompt, "cached_tokens": cached, "prefill_tokens": timings.get("prompt_n"),
+                      "prefill_s": round(ms / 1000, 3) if isinstance(ms, (int, float)) else None,
+                      "first_token_s": round(rl["first"] - rl["t0"], 3) if rl["first"] else None,
+                      "output_tokens": usage.get("completion_tokens", usage.get("output_tokens")),
+                      "tokens_per_s": timings.get("predicted_per_second")}
+            timing = {k: v for k, v in timing.items() if v is not None}
+            svc.reqlog.flush(rid)
+            if timing:
+                svc.reqlog.add(rid, "timing", timing)
+            finish = {"finish_reason": rl["finish"], "usage": usage, "timings": timings,    # the last event of every
+                      "http_status": rl["status"], "duration_s": round(time.perf_counter() - rl["t0"], 3)}  # request,
+            svc.reqlog.add(rid, "finish", {k: v for k, v in finish.items() if v not in (None, {})})        # refused too
+            svc.reqlog_finished(rid)
+
         def _note(self, **values):
-            """#332: what the monitor shows about this request (nothing when the monitor is off)."""
+            """#332: what the monitor shows about this request (nothing when the monitor is off); the request log
+            hears of errors, a client that left and the status here as well."""
+            if self.rid is not None:
+                if "error" in values:
+                    self._rl_error(values["error"])
+                if values.get("outcome") == "disconnected":
+                    self._rl_once(("cancel",), "cancel", {"reason": "the client disconnected"})
+                if "http_status" in values:
+                    self.rl["status"] = values["http_status"]
             if self.record is not None:
                 with svc.status_lock:
                     self.record.update(values)
@@ -4858,6 +5179,10 @@ def make_handler(svc: Service):
             self.end_headers()
 
         def _json(self, code, obj):
+            if self.rid is not None:
+                self.rl["status"] = code
+                if code >= 400 and isinstance(obj, dict):
+                    self._rl_error(obj.get("error"))
             if self.record is not None:
                 with svc.status_lock:
                     self.record["http_status"] = code
@@ -4951,6 +5276,22 @@ def make_handler(svc: Service):
                                {"error": {"message": "request no longer retained"}} if records is None else
                                records if request_id else {"requests": records, "retention": 100, "persistent": False,
                                                           "loaded": svc.loaded(), "auto_load": hasattr(svc.engine, "restart")})
+                return
+            if path == "/api/reqlog":                        # the LOGS tab: events since an id (serve/reqlog.py)
+                if self._authorized():
+                    query = parse_qs(urlsplit(self.path).query)
+                    try:
+                        after = int(query.get("after", ["0"])[0])
+                        limit = int(query.get("max_chars", [str(2 << 20)])[0])
+                    except ValueError:
+                        self._json(400, {"error": {"type": "invalid_request_error",
+                                                   "message": "after and max_chars: whole numbers"}})
+                        return
+                    self._json(200, svc.reqlog_view(max(0, after), max(1, limit)))
+                return
+            if path == "/api/reqlog/export":                 # everything kept, as a file to save
+                if self._authorized():
+                    self._reqlog_export(parse_qs(urlsplit(self.path).query).get("format", ["text"])[0])
                 return
             if path == "/settings":
                 if self._authorized():
@@ -5095,6 +5436,11 @@ def make_handler(svc: Service):
             # the same for the slot files: else any site could overwrite a saved conversation or replace the live one
             if path.startswith("/slots/") and not self._own_page("conversations can be saved or restored"):
                 return
+            if path == "/api/reqlog/clear":                  # the LOGS tab's "clear": from Strata's own page only
+                if self._control_body() and self._own_page("the request log can be cleared"):
+                    svc.reqlog.clear()
+                    self._json(200, {"cleared": True})
+                return
             if path == "/unload":                            # give the GPU back now (between requests)
                 try:
                     r = svc.unload()
@@ -5155,6 +5501,7 @@ def make_handler(svc: Service):
                     return
                 if path in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
                     self.record = svc.begin_request(path, req)
+                    self._rl_begin(path, req)
                     # a listed model that is not loaded: say so instead of answering with the loaded one
                     refused = model_list.refusal(svc, req.get("model"),
                                                  model_list.is_loopback(self.server.server_address[0]))
@@ -5221,6 +5568,7 @@ def make_handler(svc: Service):
                 svc.drop_embeddings()                        # the images' file of a request that never got to run()
                 if self.watch_done is not None:
                     self.watch_done.set()
+                self._rl_end()
                 record = self.record
                 if record is not None:
                     with svc.status_lock:
@@ -5228,6 +5576,23 @@ def make_handler(svc: Service):
                         record["finished_at"] = time.time()
                         record["state"] = "error" if record.get("error") else record.get("outcome", "completed")
                     svc.request_trace.record = None
+
+        def _reqlog_export(self, fmt):
+            if fmt not in ("text", "jsonl"):
+                self._json(400, {"error": {"type": "invalid_request_error", "message": "format: text or jsonl"}})
+                return
+            svc.reqlog_poll_engine()
+            name = f"strata-requests-{time.strftime('%Y%m%d-%H%M%S')}.{'jsonl' if fmt == 'jsonl' else 'log'}"
+            self.send_response(200)
+            self.send_header("Content-Type", ("application/x-ndjson" if fmt == "jsonl" else "text/plain") + "; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                for piece in (reqlog_api.export_jsonl if fmt == "jsonl" else reqlog_api.export_text)(svc.reqlog):
+                    self.wfile.write(piece.encode("utf-8"))
+            except OSError:
+                pass
 
         def _props(self):
             model = parse_qs(urlsplit(self.path).query).get("model", [svc.model])[0]
@@ -5469,41 +5834,56 @@ def make_handler(svc: Service):
             self._cors()
             self.end_headers()
 
-        def _capture(self, items, api):
-            """Retain bounded input/output for the monitor without changing the API response (the items as they
-            are when the monitor is off)."""
-            if self.record is None:
+        def _capture(self, items, api, pieces=True):
+            """Retain bounded input/output for the monitor and the request log without changing the API response
+            (the items as they are when both are off).  `pieces` False: the caller logs the reasoning and answer
+            itself (a structured chat request logs every attempt, the discarded ones too)."""
+            if self.record is None and self.rid is None:
                 return items
-            return self._captured(items, api)
+            return self._captured(items, api, pieces)
 
-        def _captured(self, items, api):
+        def _captured(self, items, api, pieces=True):
             try:
                 for item in items:
+                    if self.rid is not None:
+                        svc.reqlog_tick()
                     if item is not None:
+                        finish = None
                         if api == "openai":
                             delta = item["choices"][0]["delta"]
                             content, reasoning = delta.get("content", ""), delta.get("reasoning_content", "")
                             usage, timings = item.get("usage"), item.get("timings")
+                            finish = item["choices"][0].get("finish_reason")
                         elif api == "responses":
                             kind = item["type"]
                             content = item["delta"] if kind == "response.output_text.delta" else ""
                             reasoning = item["delta"] if kind == "response.reasoning_text.delta" else ""
                             usage, timings = (item.get("response") or {}).get("usage"), None
+                            if kind in ("response.completed", "response.incomplete"):
+                                response = item.get("response") or {}
+                                finish = (response.get("incomplete_details") or {}).get("reason") or response.get("status")
                         else:
                             _, event = item
                             delta = event.get("delta", {})
                             content, reasoning = delta.get("text", ""), delta.get("thinking", "")
                             usage, timings = event.get("usage"), None
-                        with svc.status_lock:
-                            for name, value in (("output", content), ("reasoning", reasoning)):
-                                if value:
-                                    combined = self.record[name] + value
-                                    self.record[name] = combined[:262144]
-                                    self.record[name + "_truncated"] |= len(combined) > 262144
-                            if usage:
-                                self.record["usage"] = usage
-                            if timings:
-                                self.record["timings"] = timings
+                            finish = delta.get("stop_reason")
+                        if self.rid is not None:
+                            if pieces:
+                                self._rl("reasoning", None, reasoning)
+                                self._rl("content", None, content)
+                            self._rl_finish(finish, usage, timings)
+                        if self.record is not None:
+                            with svc.status_lock:
+                                for name, value in (("output", content), ("reasoning", reasoning)):
+                                    if value:
+                                        combined = self.record[name] + value
+                                        self.record[name] = combined[:262144]
+                                        self.record[name + "_truncated"] |= len(combined) > 262144
+                                if usage:
+                                    self.record["usage"] = usage
+                                if timings:
+                                    self.record["timings"] = timings
                     yield item
             finally:
                 items.close()
@@ -5547,15 +5927,17 @@ def make_handler(svc: Service):
                 retries = structured_retries(req, getattr(svc, "structured_retries", STRUCTURED_RETRIES))
                 asked = messages
 
-                def regenerate(error, bad_text):
-                    # validate-and-retry: the rejected answer and why, then the same request again
-                    again = asked + [{"role": "assistant", "content": bad_text},
-                                     {"role": "user", "content": f"Your answer was rejected: {error}. Reply again "
-                                      "with only the corrected JSON object that matches the schema - no other text."}]
+                def regenerate(error, bad_text, repair=None):
+                    # validate-and-retry: the same request again, then ONE message with the error and where the
+                    # answer broke; the rejected text itself is never sent back (a model that wrote an entry hundreds
+                    # of times reads it again and repeats it)
+                    repair = repair or build_repair(error, bad_text)
+                    again = asked + [{"role": "user", "content": repair.message}]
                     ids2, thinking2, max2 = svc.prepare(again, tools, kw, max_req, force=force, req=req)
                     return openai_chunks(svc, req, ids2, thinking2, tools, max2, cancel, force=force)
-                chunks = structured_chunks(chunks, validator, regenerate if retries and not use_mcp else None, retries)
-            chunks = self._capture(chunks, "openai")
+                chunks = structured_chunks(chunks, validator, regenerate if retries and not use_mcp else None, retries,
+                                           note=self._rl if self.rid is not None else None)
+            chunks = self._capture(chunks, "openai", pieces=validator is None)
             if not req.get("stream"):
                 return self._json(200, openai_collect(chunks))
             self._sse()
@@ -6468,6 +6850,14 @@ def main() -> int:
                   sampling_defaults=sampling_defaults,
                   fit_max_tokens=a.fit_max_tokens or cfg.get("fit_max_tokens") is True)
     svc.reasoning_close_retry = cfg.get("reasoning_close_retry") is True    # #1053: opt-in, off by default
+    if cfg.get("request_log") is not None and not isinstance(cfg["request_log"], bool):
+        raise SystemExit(f"[strata] config \"request_log\" must be true or false, not {cfg['request_log']!r}")
+    mib = cfg.get("request_log_mib") or reqlog_api.DEFAULT_MAX_MIB        # 0 or empty: the default
+    if isinstance(mib, bool) or not isinstance(mib, (int, float)) or not 0 < mib <= 4096:
+        raise SystemExit(f"[strata] config \"request_log_mib\" must be a number above 0 and up to 4096, not {mib!r}")
+    svc.reqlog = reqlog_api.RequestLog(max_chars=int(mib * (1 << 20)), enabled=cfg.get("request_log") is not False)
+    if svc.reqlog.enabled:                             # the LOGS tab also shows what this window shows
+        sys.stdout, sys.stderr = LogTee(sys.stdout, svc.reqlog, "info"), LogTee(sys.stderr, svc.reqlog, "error")
     if cfg.get("prevent_sleep") is not None and not isinstance(cfg["prevent_sleep"], bool):
         raise SystemExit(f"[strata] config \"prevent_sleep\" must be true or false, not {cfg['prevent_sleep']!r}")
     from serve.keepawake import KeepAwake

@@ -51,6 +51,12 @@ EDITABLE = [
      "Chiudi una richiesta quando il motore tace per tanto così (predefinito 300 s, 0 = aspetta)", "server"),
     ("api_monitor", "bool", "Keep the last 100 requests' prompts and answers in memory for /api-monitor",
      "Tieni in memoria prompt e risposte delle ultime 100 richieste per /api-monitor", "server"),
+    ("request_log", "bool",
+     "Keep every request, its reasoning, answer, retries and timings in memory for the LOGS tab (on by default; false turns it off)",
+     "Tieni in memoria ogni richiesta, il ragionamento, la risposta, i ritentativi e i tempi per la scheda LOGS (attivo di "
+     "default; false lo spegne)", "server"),
+    ("request_log_mib", "num>=0", "Memory budget of the LOGS tab in MiB (default 32, also for 0 or empty); the oldest events go first",
+     "Memoria della scheda LOGS in MiB (predefinito 32, anche con 0 o vuoto); gli eventi più vecchi vengono scartati per primi", "server"),
     ("open_browser", "bool", "Open the chat page in the browser when the model is ready",
      "Apri la pagina della chat nel browser quando il modello è pronto", "server"),
     ("vram_reserve_mib", ("arg", "--vram-reserve-mib"),
