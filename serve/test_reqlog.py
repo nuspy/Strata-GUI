@@ -396,6 +396,36 @@ class OneRequest(Http):
         self.open("/health")
         self.assertEqual(self.events(), [])
 
+    def test_an_image_request_is_logged_as_one_line(self):
+        """POST /v1/images/generations: the request, a line saying the picture was made, then the finish."""
+        import contextlib
+
+        class Gen:
+            cfg, model = {}, "img"
+
+            def run(self, job, cancel):
+                return [b"x"], {"seconds": 1.5}
+
+            def response(self, images, job, figures, base):
+                return {"data": []}
+
+        @contextlib.contextmanager
+        def turn(svc, gen, job, cancel):
+            yield "keep"
+        job = {"n": 1, "width": 512, "height": 512, "steps": 4, "seed": 7}
+        self.svc.images = Gen()
+        with mock.patch.object(server.images_api, "parse_request", lambda req, cfg: job),                 mock.patch.object(server.images_api, "gpu_turn", turn):
+            self.assertEqual(self.open("/v1/images/generations", {"prompt": "a cat"})[0], 200)
+        events = self.events()
+        self.assertEqual([e["kind"] for e in events if e["kind"] != "gpu"], ["request", "server", "finish"])
+        self.assertEqual(events[0]["data"]["endpoint"], "/v1/images/generations")
+        self.assertIn("image generated: 1 x 512x512, 4 steps, seed 7, 1.5 s (keep)", events[1]["text"])
+
+    def test_an_image_request_without_the_feature_is_logged_with_its_error(self):
+        self.svc.images = None
+        self.assertEqual(self.open("/v1/images/generations", {"prompt": "a cat"})[0], 404)
+        self.assertEqual(self.kinds(), ["request", "error", "finish"])
+
     def test_the_status_says_the_log_exists(self):
         _, status = self.json("/v1/status")
         self.assertEqual(status["request_log"], {"enabled": True, "capacity_chars": self.svc.reqlog.max_chars})

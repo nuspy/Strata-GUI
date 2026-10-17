@@ -6158,6 +6158,7 @@ def make_handler(svc: Service):
         def _images(self, req):
             """POST /v1/images/generations (serve/images.py): one sd-cli job in the GPU's turn."""
             gen = svc.images
+            self._rl_begin("/v1/images/generations", req)         # the LOGS tab: the request, then one line for the picture
             if gen is None:
                 self._json(404, {"error": {"type": "invalid_request_error", "code": "images_not_set_up",
                                            "message": "image generation is not set up on this server (run setup "
@@ -6178,7 +6179,10 @@ def make_handler(svc: Service):
                 return
             figures["gpu_policy"] = policy
             print(f"[strata] image done in {figures['seconds']:.1f} s ({policy})", flush=True)
-            host = self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
+            if self.rid is not None:
+                svc.reqlog.add(self.rid, "server", {}, f"image generated: {job['n']} x {job['width']}x{job['height']}, "
+                               f"{job['steps']} steps, seed {job['seed']}, {figures['seconds']:.1f} s ({policy})")
+            host =self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
             scheme = "https" if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" else "http"
             self._json(200, gen.response(images, job, figures, f"{scheme}://{host}"))
 
