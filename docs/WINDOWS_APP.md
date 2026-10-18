@@ -14,7 +14,8 @@ favicon is the same "S".
   profiles, every engine setting, the VRAM to leave free, the plan and the predicted speed, *Valori sicuri*, *Machine
   Default*, the configuration wizard and *Carica*. The app and the browser show the same pages. On its first start,
   while no Machine Default exists, the app proposes the configuration wizard. `--subito` loads the model at once and
-  opens the chat.
+  opens the chat. Under the model picker, *Scarica modelli* opens the list of models Strata has checked (sizes, what
+  fits this PC, licences) and downloads one into the models folder with a progress bar and *Annulla*.
 - **Another model.** The server reads a model's tokenizer when it starts, so saving another model in the Loader
   restarts the server; the app then loads it with the values chosen.
 - **When the web server does not start** (no model yet, a model to prepare, a missing file, the port taken), the old

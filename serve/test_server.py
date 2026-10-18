@@ -3291,6 +3291,32 @@ class WebApp(unittest.TestCase):
         used |= {f"rl.k.{k}" for k in ("request", "reasoning", "content", "repair", "timing", "finish", "cancel", "error", "gpu", "engine", "server")}
         self.assertFalse(used - keys(en), sorted(used - keys(en)))                        # every word the page asks for exists
 
+    def test_loader_download_card_words_exist_in_both_languages(self):
+        """The Loader's "Download models" card, the model picker's (i) note and the "runs with setup" status: English and
+        Italian have the same keys, and every key web/loader.js asks for exists (the keys built as a family are listed)."""
+        words = (ROOT / "serve" / "web" / "i18n.js").read_text(encoding="utf-8")
+        script = (ROOT / "serve" / "web" / "loader.js").read_text(encoding="utf-8")
+        en, it = words.split("\n  it: {")
+        keys = lambda text: set(re.findall(r'"(dl\.[\w.]+|md\.info|md\.s\.setup|md\.setup\.how)"\s*:', text))
+        self.assertEqual(keys(en), keys(it))
+        self.assertGreater(len(keys(en)), 80)
+        used = set(re.findall(r'\bt\("((?:dl\.|md\.info|md\.s\.setup|md\.setup\.how)[\w.]*)"', script))
+        used = {k for k in used if not k.endswith(".")}
+        used |= {f"dl.b.{k}" for k in ("done", "partial", "none")} | {f"dl.f.{k}" for k in ("fits", "tight", "too_big", "unknown")}
+        used |= {f"dl.job.{k}" for k in ("starting", "running", "done", "error", "cancelled")} | {f"dl.cur.{k}" for k in ("download", "hash", "check")}
+        used |= {f"dl.g.{k}" for k in ("qwen4exp", "qwen35moe", "other")} | {f"dl.after.{k}" for k in ("ready", "prepare", "setup", "missing")}
+        used |= {f"dl.role.{k}" for k in ("model", "projector", "runtime")} | {f"dl.fs.{k}" for k in ("complete", "partial", "missing", "engine", "skipped")}
+        self.assertFalse(used - keys(en), sorted(used - keys(en)))
+        for text in (en, it):                                       # both languages fill the same placeholders
+            found = {k: set(re.findall(r"\{(\w+)\}", v)) for k, v in re.findall(r'"(dl\.[\w.]+)": "((?:[^"\\]|\\.)*)"', text)}
+            if text is en:
+                first = found
+            else:
+                self.assertEqual(found, first)
+        for needle in ("loader/catalog", "loader/download", 'role="progressbar"', "aria-valuenow", "aria-expanded", '"md.info"'):
+            self.assertIn(needle, script)
+        self.assertIn('const LOADABLE = (r) => r.status === "ready" || r.status === "prepare"', script)      # "setup" is never offered to load
+
     def test_only_the_app_files_are_served(self):
         for path in ("/web/..%2Fserver.py", "/web/index.html", "/web/test.py", "/fonts/..%2F..%2Fsetup.py",
                      "/fonts/missing.woff2", "/fonts/x.ttf"):

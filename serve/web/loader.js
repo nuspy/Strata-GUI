@@ -86,6 +86,27 @@ function buildLoader() {
         <div class="ld-buttons"><button type="button" class="st-btn st-btn--secondary" id="ld-prep-cancel">${esc(t("md.prep.cancel"))}</button></div>
       </div>
     </section>
+    <section class="ld-dl" id="ld-dl" aria-label="${esc(t("dl.title"))}">
+      <div class="ld-dl__job" id="ld-dl-job" hidden>
+        <h4 class="ld-prep__title" id="ld-dl-job-title"></h4>
+        <p class="ld-dl__file" id="ld-dl-job-file"></p>
+        <div class="ld-dl__bar" id="ld-dl-bar" role="progressbar" aria-label="${esc(t("dl.bar"))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="ld-dl-bar-fill"></span></div>
+        <p class="ld-dl__nums" id="ld-dl-job-nums"></p>
+        <p class="sr-only" id="ld-dl-live" role="status" aria-live="polite"></p>
+        <p class="ld-why" id="ld-dl-job-msg"></p>
+        <p class="ld-why" id="ld-dl-after" role="status"></p>
+        <details class="st-collapse" id="ld-dl-files"><summary><span id="ld-dl-files-title"></span>${icon("chevron", "st-icon st-icon--sm st-chev")}</summary>
+          <div class="st-collapse__body"><ol class="ld-steps" id="ld-dl-steps"></ol><pre class="ld-log" id="ld-dl-log" aria-label="${esc(t("dl.log"))}"></pre></div></details>
+        <div class="ld-buttons"><button type="button" class="st-btn st-btn--secondary" id="ld-dl-cancel" hidden>${esc(t("dl.cancel"))}</button>
+          <button type="button" class="st-btn st-btn--primary" id="ld-dl-prep" hidden>${icon("layers", "st-icon st-icon--sm")}${esc(t("md.prep"))}</button></div>
+      </div>
+      <div class="ld-err ld-dl__err" id="ld-dl-err" role="alert" hidden></div>
+      <button type="button" class="st-btn st-btn--secondary ld-dl__open" id="ld-dl-open" aria-expanded="false" aria-controls="ld-dl-body">${icon("download", "st-icon st-icon--sm")}<span>${esc(t("dl.title"))}</span>${icon("chevron", "st-icon st-icon--sm st-chev")}</button>
+      <div class="ld-dl__body" id="ld-dl-body" hidden>
+        <p class="muted small ld-dl__intro">${esc(t("dl.sub"))} <span id="ld-dl-folder"></span></p>
+        <div id="ld-dl-list"></div>
+      </div>
+    </section>
     <div class="ld-profile">
       <label class="st-label" for="ld-profile">${esc(t("ld.profile"))}</label>
       <select class="st-input" id="ld-profile"></select>
@@ -219,6 +240,7 @@ function buildLoader() {
     </div>
   </div>`;
   LD.built = true;
+  initDownloads();
   const f = $("ld-form");
   f.addEventListener("input", onFormInput);
   f.addEventListener("change", onFormInput);
@@ -834,8 +856,9 @@ async function importProfiles() {
 // ------------------------------------------------------------------ the models folder and the model
 const modelLabel = (p) => (p ? String(p).split(/[\\/]/).pop().replace(/-\d{5}-of-\d{5}\.gguf$/i, "").replace(/\.gguf$/i, "") : "");
 const STATUS = {ready: ["st-badge--generating", "md.s.ready"], prepare: ["st-badge--queued", "md.s.prepare"],
-                incompatible: ["", "md.s.bad"]};
-const badge = (s) => `<span class="st-badge ${STATUS[s][0]}">${esc(t(STATUS[s][1]))}</span>`;
+                setup: ["st-badge--reading", "md.s.setup"], incompatible: ["", "md.s.bad"]};
+const badge = (s, label) => `<span class="st-badge ${STATUS[s][0]}">${esc(tr(label) || t(STATUS[s][1]))}</span>`;
+const LOADABLE = (r) => r.status === "ready" || r.status === "prepare";     // "setup" runs from setup / Avvia, not from the Loader
 const isAbs = (p) => /^([A-Za-z]:[\\/]|\\\\|\/|~)/.test(p.trim().replace(/^"|"$/g, ""));
 
 function modelMeta(r) {
@@ -852,16 +875,24 @@ function modelExtra(r) {
   for (const p of r.projectors || []) out.push(`${t("md.projector")}: ${p.split(/[\\/]/).pop()}`);
   return out;
 }
+const tipId = (r) => `ld-tip-${String(r.id).replace(/[^\w-]/g, "_")}`;
+function infoBtn(r, tip) {                                 // the (i) button of a model that is in the catalog
+  return `<button type="button" class="ld-info" data-tip="${esc(r.id)}" aria-expanded="${LD.dl.tip.has(r.id)}" aria-controls="${tipId(r)}" aria-label="${esc(t("md.info"))}" title="${esc(tip)}">${icon("info", "st-icon")}</button>`;
+}
 function modelCard(r) {
+  const tip = infoTip(r);
   const checked = LD.model && r.id.toLowerCase() === LD.model.toLowerCase();
   const tags = [r.current ? t("md.current") : null, LD.models && LD.models.default_model && r.id.toLowerCase() === LD.models.default_model.toLowerCase() ? t("md.isdefault") : null].filter(Boolean);
   const why = r.reason ? tr(r.reason) : (r.notes || []).map(tr).join(" · ");
-  return `<div class="ld-mcard" data-status="${r.status}">
-    <label class="ld-mcard__pick"><input type="radio" name="ld-model" value="${esc(r.id)}"${checked ? " checked" : ""}>
-      <span class="ld-mcard__body"><span class="ld-mcard__top"><strong class="ld-mcard__name">${esc(r.name)}</strong>${badge(r.status)}</span>
+  const body = `<span class="ld-mcard__body"><span class="ld-mcard__top"><strong class="ld-mcard__name">${esc(r.name)}</strong>${badge(r.status, r.status_label)}</span>
         <span class="ld-mcard__meta">${esc(modelMeta(r))}</span>
         ${tags.length ? `<span class="ld-mcard__tags">${tags.map((x) => `<span class="ld-tag">${esc(x)}</span>`).join("")}</span>` : ""}
-        ${why ? `<span class="ld-mcard__why">${esc(why)}</span>` : ""}</span></label>
+        ${why ? `<span class="ld-mcard__why">${esc(why)}</span>` : ""}
+        ${r.status === "setup" ? `<span class="ld-mcard__why">${esc(t("md.setup.how"))}</span>` : ""}</span>`;
+  return `<div class="ld-mcard${tip ? " has-info" : ""}" data-status="${r.status}">
+    ${LOADABLE(r) ? `<label class="ld-mcard__pick"><input type="radio" name="ld-model" value="${esc(r.id)}"${checked ? " checked" : ""}>${body}</label>` : `<div class="ld-mcard__static">${body}</div>`}
+    ${tip ? infoBtn(r, tip) : ""}
+    ${tip ? `<p class="ld-mcard__tip" id="${tipId(r)}"${LD.dl.tip.has(r.id) ? "" : " hidden"}>${esc(tip)}</p>` : ""}
     ${r.status === "prepare" ? `<button type="button" class="st-btn st-btn--secondary ld-mcard__prep" data-prep="${esc(r.id)}">${icon("layers", "st-icon st-icon--sm")}${esc(t("md.prep"))}</button>` : ""}
   </div>`;
 }
@@ -872,7 +903,7 @@ function renderModels(m) {
   if (unset) showDirPrompt(false);
   else if (!LD.dirManual) hideDirPrompt();
   $("ld-mod-dir").textContent = m.dir ? t("md.in", {d: m.dir}) : "";
-  const good = (m.models || []).filter((r) => r.status !== "incompatible");
+  const good = (m.models || []).filter((r) => r.status !== "incompatible");       // ready, to prepare, runs with setup
   const bad = [...(m.models || []).filter((r) => r.status === "incompatible"), ...(m.others || []).filter((o) => !o.attached)];
   $("ld-mod-list").innerHTML = `<legend class="sr-only">${esc(t("md.title"))}</legend>` +
     (good.length ? good.map(modelCard).join("") : `<p class="muted">${esc(t("md.none"))}</p>`);
@@ -883,8 +914,16 @@ function renderModels(m) {
     `<span class="ld-mbad__why">${esc(tr(r.reason))}</span></li>`).join("");
   for (const inp of $("ld-mod-list").querySelectorAll("input[name=ld-model]")) inp.onchange = () => selectModel(inp.value);
   for (const b of $("ld-mod-list").querySelectorAll("[data-prep]")) b.onclick = () => prepareModel(b.dataset.prep);
+  for (const b of $("ld-mod-list").querySelectorAll("[data-tip]")) b.onclick = () => {
+    const p = $(b.getAttribute("aria-controls")), open = p.hidden;
+    p.hidden = !open;
+    b.setAttribute("aria-expanded", String(open));
+    if (open) LD.dl.tip.add(b.dataset.tip); else LD.dl.tip.delete(b.dataset.tip);
+  };
+  if (!LD.dl.cat && !LD.dl.loading && !LD.dl.catErr && good.some((r) => r.catalog)) dlLoadCatalog();   // for the (i) notes
   renderModelSel();
   renderPrep(m.job);
+  if (LD.dl.job && LD.dl.job.phase === "done") dlRenderJob(LD.dl.job);
   if (m.job && m.job.phase === "running") pollPrep();
   if ($("set-dir")) {                                   // About > Settings: the same folder
     if (document.activeElement !== $("set-dir")) $("set-dir").value = m.dir || "";
@@ -893,7 +932,7 @@ function renderModels(m) {
     for (const b of $("set-dir-sugg").querySelectorAll("[data-dir]")) b.onclick = () => { $("set-dir").value = b.dataset.dir; };
     $("set-defmodel").textContent = m.default_model ? t("md.defis", {n: modelLabel(m.default_model)}) : t("md.defnone");
     const sel = $("set-defmodel-sel"), dm = (m.default_model || "").toLowerCase();
-    const ready = (m.models || []).filter((r) => r.status !== "incompatible");
+    const ready = (m.models || []).filter(LOADABLE);
     const known = !dm || ready.some((r) => r.id.toLowerCase() === dm);
     sel.innerHTML = (dm ? "" : `<option value="">${esc(t("set.defmodel.none"))}</option>`) +
       (known ? "" : `<option value="${esc(m.default_model)}">${esc(modelLabel(m.default_model))}</option>`) +
@@ -913,9 +952,11 @@ function renderModelSel() {
     box.innerHTML = LD.model ? `<p class="ld-mod__none"><strong>${esc(modelLabel(LD.model))}</strong> <span class="muted small">${esc(t("md.notinfolder"))}</span></p>` :
       `<p class="muted">${esc(t("md.pick"))}</p>`;
   } else {
-    const extra = modelExtra(r);
-    box.innerHTML = `<div class="ld-mod__cur" data-status="${r.status}"><div class="ld-mcard__top"><strong class="ld-mcard__name">${esc(r.name)}</strong>${badge(r.status)}</div>
+    const extra = modelExtra(r), tip = infoTip(r);
+    box.innerHTML = `<div class="ld-mod__cur" data-status="${r.status}"><div class="ld-mcard__top"><strong class="ld-mcard__name">${esc(r.name)}</strong>${badge(r.status, r.status_label)}</div>
       <span class="ld-mcard__meta">${esc(modelMeta(r))}</span>
+      ${tip ? `<span class="ld-mod__tip">${esc(tip)}</span>` : ""}
+      ${r.status === "setup" ? `<span class="ld-mcard__why">${esc(t("md.setup.how"))}</span>` : ""}
       ${r.reason ? `<span class="ld-mcard__why">${esc(tr(r.reason))}</span>` : ""}
       ${extra.length ? `<ul class="ld-mod__facts">${extra.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
       ${r.status === "prepare" ? `<button type="button" class="st-btn st-btn--primary" data-prep="${esc(r.id)}">${esc(t("md.prep"))}</button>` : ""}</div>`;
@@ -1018,6 +1059,269 @@ async function pollPrep() {
   LD.prepPoll = setTimeout(pollPrep, 1000);
 }
 
+// ------------------------------------------------------------------ the model catalog: "Download models"
+// GET loader/catalog (serve/model_catalog.py: the curated models, their sizes, what is on the disk, whether a size fits
+// this PC), POST loader/download {action: start | cancel} and GET loader/download (the one download job: it lives on
+// the server, so a reload shows it again).  The card is collapsed until asked for; the info buttons of the model
+// picker use the same catalog (a scanned file carries `catalog: {id, variant}`).
+LD.dl = {open: false, cat: null, catErr: null, loading: false, sel: {}, det: {}, grp: {}, job: null, poll: null, tries: 0, tip: new Set()};
+const DL_ORDER = ["qwen4exp", "qwen35moe"];
+const DL_FIT = {fits: ["st-badge--generating", "check"], tight: ["st-badge--queued", "warning"], too_big: ["st-badge--error", "error"],
+                unknown: ["", "info"]};
+const DL_STATE = {done: ["st-badge--generating", "check"], partial: ["st-badge--queued", "download"], none: ["", "disk"]};
+const dlBytes = (b) => (b >= 1e9 ? `${fmt(b / 1e9, 1)} GB` : b >= 1e6 ? `${fmt(b / 1e6, 0)} MB` : `${fmt(b / 1e3, 0)} KB`);
+const dlGB = (b) => fmt(b / 1e9, 1);
+function dlDur(s) {
+  s = Math.max(1, Math.round(s));
+  if (s < 90) return t("dl.dur.s", {n: s});
+  if (s < 5400) return t("dl.dur.m", {n: Math.round(s / 60)});
+  return t("dl.dur.h", {h: Math.floor(s / 3600), m: String(Math.round((s % 3600) / 60)).padStart(2, "0")});
+}
+const dlEntry = (id) => ((LD.dl.cat && LD.dl.cat.entries) || []).find((e) => e.id === id) || null;
+function dlVariant(e) {
+  const vs = e.variants || [];
+  return vs.find((v) => v.id === LD.dl.sel[e.id]) || vs[0] || null;
+}
+const dlRunning = () => !!(LD.dl.job && LD.dl.job.phase === "running");
+function dlState(v) {                         // done | partial | none (what is on the disk, not counting the runtime the engine already has)
+  const l = v.local || {};
+  if (l.complete) return "done";
+  const have = (l.files || []).reduce((a, f) => a + (f.already_in_engine ? 0 : f.bytes || 0), 0);
+  return have > 0 ? "partial" : "none";
+}
+function dlWhy(e, v) {                        // why Download is off, or ""
+  const c = LD.dl.cat;
+  if (dlState(v) === "done") return t("dl.why.done");
+  if (!v.available) return tr(v.unavailable_reason) || t("dl.why.unavailable");
+  if (!c.models_dir_set) return t("dl.why.nodir");
+  if (dlRunning()) return t(LD.dl.job.id === e.id && LD.dl.job.variant === v.id ? "dl.why.this" : "dl.why.busy");
+  return "";
+}
+const dlBadge = (cls, ic, text) => `<span class="st-badge dl-badge ${cls}">${icon(ic, "st-icon st-icon--sm")}${esc(text)}</span>`;
+const dlLink = (u, label) => (/^https:\/\//.test(u || "") ? `<a class="dl-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label));
+
+function dlDetailsHtml(e, v) {
+  const ram = v.ram || {};
+  const ramTxt = [ram.gb ? t("dl.ram", {g: ram.gb}) : null,
+                  ram.min_gb ? t("dl.ram.min", {m: ram.min_gb}) + (ram.min_vram_gb ? t("dl.ram.vram", {v: ram.min_vram_gb}) : "") : null].filter(Boolean).join(" · ");
+  const l = v.local || {};
+  const files = (l.files || []).map((f) => `<li><span class="dl-file__name">${esc(f.name)}</span>
+      <span class="muted">${esc(t(`dl.role.${f.role}`))} · ${esc(dlBytes(f.size))} · ${esc(f.already_in_engine ? t("dl.fs.engine") : t(`dl.fs.${f.state}`))}</span></li>`).join("");
+  return `<details class="st-collapse dl-details" data-dl-det="${esc(e.id)}"${LD.dl.det[e.id] ? " open" : ""}>
+    <summary data-dlk="d:${esc(e.id)}">${esc(t("dl.details"))}${icon("chevron", "st-icon st-icon--sm st-chev")}</summary>
+    <div class="st-collapse__body dl-details__body">
+      <h6>${esc(t("dl.d.model"))}</h6><p>${esc(tr(e.about))}</p>
+      <h6>${esc(t("dl.d.size", {q: v.quant}))}</h6><p>${esc(tr(v.about))}</p>
+      <dl class="dl-facts">
+        <dt>${esc(t("dl.d.compat"))}</dt><dd>${esc(t(v.tested === "run" ? "dl.c.run" : "dl.c.header"))}</dd>
+        ${ramTxt ? `<dt>${esc(t("dl.d.ram"))}</dt><dd>${esc(ramTxt)}${ram.source ? `<br><span class="muted">${esc(t("dl.ram.src", {s: tr(ram.source)}))}</span>` : ""}</dd>` : ""}
+        <dt>${esc(t("dl.d.lic"))}</dt><dd>${[["repo", "dl.lic.repo"], ["base", "dl.lic.base"]].filter(([k]) => (e.licenses || {})[k])
+            .map(([k, key]) => `<span class="dl-lic">${esc(t(key))}: ${dlLink(e.licenses[k].url, e.licenses[k].label)}</span>`).join("")}</dd>
+        <dt>${esc(t("dl.d.repo"))}</dt><dd>${dlLink(e.url, e.repo)}${e.by ? ` <span class="muted">· ${esc(e.by)}</span>` : ""}</dd>
+        <dt>${esc(t("dl.d.files"))}</dt><dd><span>${esc(t("dl.d.total", {a: dlBytes((l.files || []).reduce((s, f) => s + (f.already_in_engine ? 0 : f.bytes || 0), 0)), b: dlBytes(v.total_bytes)}))}</span>
+          <ul class="dl-files">${files}</ul>${l.dir ? `<span class="muted dl-dir">${esc(t("dl.d.where", {d: l.dir}))}</span>` : ""}</dd>
+      </dl>
+    </div></details>`;
+}
+function dlEntryHtml(e) {
+  const id = esc(e.id), v = dlVariant(e);
+  const badges = (e.gated ? dlBadge("", "info", t("dl.gated")) : "") + (e.kind === "uncensored" ? dlBadge("", "info", t("dl.unc")) : "") +
+                 (e.setup_only ? dlBadge("st-badge--reading", "info", t("dl.setuponly")) : "");
+  const head = `<div class="dl-model__top"><h5 class="dl-model__name">${esc(tr(e.title))}</h5>${badges ? `<span class="dl-model__badges">${badges}</span>` : ""}</div>
+    <p class="dl-model__tip">${esc(tr(e.tip))}</p>`;
+  if (e.setup_only || !v) {
+    const so = e.setup_only || {};
+    return `<article class="dl-model" data-dl-entry="${id}">${head}
+      <p class="dl-model__how">${esc(tr(e.unavailable_reason) || t("dl.setup.how"))}</p>
+      ${so.command ? `<p class="dl-model__cmd"><span class="muted">${esc(t("dl.setup.cmd"))}</span> <code>${esc(so.command)}</code></p>` : ""}
+      ${e.url ? `<p class="dl-model__how">${dlLink(e.url, e.repo || e.url)}</p>` : ""}</article>`;
+  }
+  const chips = e.variants.map((x) => {
+    const st = dlState(x);
+    const mark = st === "none" ? "" : `<span class="dl-chip__mark">${icon(DL_STATE[st][1], "st-icon st-icon--sm")}<span class="sr-only">${esc(t(`dl.b.${st}`))}</span></span>`;
+    return `<label class="dl-chip"><input type="radio" name="dl-v-${id}" value="${esc(x.id)}" data-dlk="v:${id}:${esc(x.id)}"${x.id === v.id ? " checked" : ""}>
+      <span class="dl-chip__box"><span class="dl-chip__q">${esc(x.quant)}</span><span class="dl-chip__s">${esc(dlGB(x.total_bytes))} GB</span>${mark}</span></label>`;
+  }).join("");
+  const st = dlState(v), fit = (v.fits || {}).status || "unknown";
+  const partBytes = (v.local.files || []).reduce((a, f) => a + (f.already_in_engine ? 0 : f.bytes || 0), 0);
+  const why = dlWhy(e, v);
+  const label = `${t(st === "partial" ? "dl.btn.resume" : "dl.btn")} ${tr(e.title)} ${v.quant}`;
+  return `<article class="dl-model" data-dl-entry="${id}">${head}
+    <fieldset class="dl-variants"><legend class="dl-legend">${esc(t("dl.sizes"))}</legend><div class="dl-chips">${chips}</div></fieldset>
+    <div class="dl-sel"><div class="dl-sel__badges">${dlBadge(DL_STATE[st][0], DL_STATE[st][1], t(`dl.b.${st}`))}${dlBadge(DL_FIT[fit][0], DL_FIT[fit][1], t(`dl.f.${fit}`))}</div>
+      ${st === "partial" ? `<p class="dl-sel__note">${esc(t("dl.partial", {a: dlBytes(partBytes), b: dlBytes(v.total_bytes)}))}</p>` : ""}
+      <p class="dl-sel__note muted">${esc(tr((v.fits || {}).reason))}</p></div>
+    ${dlDetailsHtml(e, v)}
+    <div class="dl-actions"><button type="button" class="st-btn st-btn--primary" data-dl-start="${id}" data-dlk="b:${id}" aria-label="${esc(label)}" aria-describedby="dl-why-${id}"${why ? " disabled" : ""}>${icon("download", "st-icon st-icon--sm")}${esc(t(st === "partial" ? "dl.btn.resume" : "dl.btn"))}</button>
+      <p class="dl-why" id="dl-why-${id}">${esc(why)}</p></div></article>`;
+}
+function renderDlList() {
+  const box = $("ld-dl-list");
+  if (!box) return;
+  const c = LD.dl.cat;
+  if (!c) {
+    box.innerHTML = LD.dl.catErr ? `<p class="ld-err" role="alert">${esc(t("dl.loadfail", {e: LD.dl.catErr}))}</p>
+      <button type="button" class="st-btn st-btn--secondary" id="ld-dl-retry">${esc(t("dl.retry"))}</button>` : `<p class="muted" role="status">${esc(t("dl.loading"))}</p>`;
+    if ($("ld-dl-retry")) $("ld-dl-retry").onclick = () => dlLoadCatalog(true);
+    return;
+  }
+  $("ld-dl-folder").textContent = c.models_dir_set
+    ? (c.pc && c.pc.disk_free_gb != null ? t("dl.folder", {d: c.models_dir, g: fmt(c.pc.disk_free_gb, 0)}) : t("dl.folder.nofree", {d: c.models_dir}))
+    : t("dl.folder.unset");
+  const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.dlk : null;
+  const groups = {};
+  for (const e of c.entries || []) (groups[DL_ORDER.includes(e.arch) ? e.arch : "other"] ||= []).push(e);
+  box.innerHTML = [...DL_ORDER, "other"].filter((g) => groups[g]).map((g) =>
+    `<details class="dl-group" data-dl-grp="${g}"${LD.dl.grp[g] === false ? "" : " open"}>
+      <summary class="dl-group__sum" data-dlk="g:${g}"><h4 class="dl-group__title">${esc(t(`dl.g.${g}`))}</h4><span class="muted small">${esc(t(groups[g].length === 1 ? "dl.g.count1" : "dl.g.count", {n: groups[g].length}))}</span>${icon("chevron", "st-icon st-icon--sm st-chev")}</summary>
+      <div class="dl-group__list">${groups[g].map(dlEntryHtml).join("")}</div></details>`).join("");
+  for (const d of box.querySelectorAll("[data-dl-grp]")) d.ontoggle = () => { LD.dl.grp[d.dataset.dlGrp] = d.open; };
+  for (const d of box.querySelectorAll("[data-dl-det]")) d.ontoggle = () => { LD.dl.det[d.dataset.dlDet] = d.open; };
+  for (const r of box.querySelectorAll(".dl-chip input")) r.onchange = () => {
+    LD.dl.sel[r.name.slice(5)] = r.value;
+    renderDlList();
+  };
+  for (const b of box.querySelectorAll("[data-dl-start]")) b.onclick = () => dlStart(b.dataset.dlStart);
+  if (keep) { const el = box.querySelector(`[data-dlk="${CSS.escape(keep)}"]`); if (el) el.focus({preventScroll: true}); }
+}
+async function dlLoadCatalog(force) {
+  if (LD.dl.loading || (LD.dl.cat && !force)) return;
+  LD.dl.loading = true; LD.dl.catErr = null;
+  if (!LD.dl.cat) renderDlList();
+  try { LD.dl.cat = await ldFetch("loader/catalog"); } catch (e) { LD.dl.catErr = e.message; }
+  LD.dl.loading = false;
+  renderDlList();
+  if (LD.models) renderModels(LD.models);               // the info buttons of the picker need the catalog
+}
+function toggleDl(open) {
+  const w = $("ld-dl-body"), b = $("ld-dl-open");
+  LD.dl.open = open === undefined ? w.hidden : open;
+  w.hidden = !LD.dl.open;
+  b.setAttribute("aria-expanded", String(LD.dl.open));
+  if (LD.dl.open) { renderDlList(); dlLoadCatalog(true); }          // the disk may have changed since the last time
+}
+function showDlErr(err) {
+  const box = $("ld-dl-err");
+  if (!err) { box.hidden = true; box.innerHTML = ""; return; }
+  const problems = (err.body && err.body.problems) || [];
+  box.innerHTML = `<strong>${esc(t("dl.err.start"))}</strong> ${esc(problems.length ? "" : err.message)}` +
+    (problems.length ? `<ul>${problems.map((p) => `<li>${esc(tr(p))}</li>`).join("")}</ul>` : "");
+  box.hidden = false;
+  box.scrollIntoView({block: "nearest"});
+}
+async function dlStart(id) {
+  const e = dlEntry(id), v = e && dlVariant(e);
+  if (!v) return;
+  showDlErr(null);
+  if (!confirm(t("dl.confirm", {n: tr(e.title), q: v.quant, s: dlGB(v.total_bytes), d: (LD.dl.cat.models_dir || "")}))) return;
+  LD.dl.tries = 6;                                       // the first answers may still say "idle"
+  dlApplyJob({phase: "running", starting: true, id: e.id, variant: v.id, name: `${tr(e.title)} ${v.quant}`});
+  $("ld-dl-job").scrollIntoView({block: "nearest"});             // the progress is above the list
+  try { await ldFetch("loader/download", {action: "start", id, variant: v.id}); } catch (err) {
+    LD.dl.tries = 0;
+    showDlErr(err);
+    await dlRefreshJob();
+    return;
+  }
+  pollDl();
+}
+async function dlCancel() {
+  $("ld-dl-cancel").disabled = true;
+  $("ld-dl-job-file").textContent = t("dl.cancelling");
+  try { await ldFetch("loader/download", {action: "cancel"}); } catch (err) { showDlErr(err); }
+  pollDl();
+}
+async function dlRefreshJob(again = true) {
+  try {
+    const s = await ldFetch("loader/download");
+    await dlApplyJob(s.job);
+    if (s.job.phase === "running") pollDl();
+  } catch (e) { if (again && !e.status) setTimeout(() => dlRefreshJob(false), 2000); }       // an older server (an HTTP error): no download card
+}
+async function pollDl() {
+  clearTimeout(LD.dl.poll);
+  try {
+    const s = await ldFetch("loader/download");
+    if (s.job.phase === "idle" && LD.dl.tries-- > 0) { LD.dl.poll = setTimeout(pollDl, 400); return; }
+    LD.dl.tries = 0;
+    await dlApplyJob(s.job);
+    if (s.job.phase !== "running") return;
+  } catch (e) { /* ask again */ }
+  LD.dl.poll = setTimeout(pollDl, 1000);
+}
+async function dlApplyJob(job) {
+  const prev = LD.dl.job;
+  LD.dl.job = job;
+  dlRenderJob(job);
+  const wasRunning = !!prev && prev.phase === "running" && !prev.starting, nowRunning = job.phase === "running";
+  if (((prev && prev.phase) === "running") !== nowRunning && LD.dl.cat) renderDlList();      // the Download buttons follow the job
+  if (wasRunning && !nowRunning) {                       // it just ended: the folder changed
+    if (job.phase === "done") toast("success", t("dl.job.done", {n: job.name}), "", 6000);
+    await modelsAction({action: "rescan"});
+    await dlLoadCatalog(true);
+    dlRenderJob(LD.dl.job);
+  }
+}
+function dlRenderJob(job) {
+  const box = $("ld-dl-job");
+  if (!box) return;
+  if (!job || job.phase === "idle") { box.hidden = true; return; }
+  box.hidden = false;
+  const running = job.phase === "running", name = job.name || "";
+  $("ld-dl-job-title").textContent = job.starting ? t("dl.job.starting", {n: name}) : t(`dl.job.${job.phase}`, {n: name});
+  box.dataset.phase = job.phase;
+  const total = job.bytes_total || 0, done = Math.min(job.bytes_done || 0, total);
+  const pct = job.phase === "done" ? 100 : total ? Math.floor((done / total) * 100) : 0;
+  const bar = $("ld-dl-bar");
+  bar.hidden = !running && job.phase !== "done" && !done;
+  bar.setAttribute("aria-valuenow", String(pct));
+  bar.setAttribute("aria-valuetext", t("dl.pct", {p: pct}));
+  $("ld-dl-bar-fill").style.width = `${pct}%`;
+  const cur = job.current;
+  const cancelling = running && job.cancel;
+  $("ld-dl-job-file").textContent = !running ? "" : cancelling ? t("dl.cancelling") : cur
+    ? t(`dl.cur.${cur.phase}`, {f: cur.file, i: Math.min((job.files_done || 0) + 1, job.files_total || 1), n: job.files_total || 1}) : "";
+  const nums = [];
+  if (total) nums.push(t("dl.nums", {a: dlBytes(done), b: dlBytes(total), p: pct}));
+  if (running && job.speed_bps > 0) nums.push(t("dl.speed", {s: dlBytes(job.speed_bps)}));
+  if (running && job.eta_s > 0) nums.push(t("dl.eta", {d: dlDur(job.eta_s)}));
+  $("ld-dl-job-nums").textContent = nums.join(" · ");
+  const live = running ? t("dl.live", {i: Math.min((job.files_done || 0) + 1, job.files_total || 1), n: job.files_total || 1, p: Math.floor(pct / 10) * 10}) : t(`dl.job.${job.phase}`, {n: name});
+  if ($("ld-dl-live").textContent !== live) $("ld-dl-live").textContent = live;
+  const msgEl = $("ld-dl-job-msg");
+  msgEl.textContent = !running && job.message ? tr(job.message) : "";
+  msgEl.dataset.tone = job.phase === "error" ? "danger" : "";
+  msgEl.setAttribute("role", job.phase === "error" ? "alert" : "status");
+  const files = job.steps || [];
+  $("ld-dl-files").hidden = !files.length;
+  $("ld-dl-files-title").textContent = t("dl.files", {d: job.files_done || 0, n: job.files_total || files.length});
+  $("ld-dl-steps").innerHTML = files.map((s) =>
+    `<li data-state="${esc(s.state)}"${s.state === "now" ? ' aria-current="step"' : ""}>${icon(s.state === "done" ? "check" : s.state === "error" ? "error" : s.state === "now" ? "download" : "info", "st-icon st-icon--sm")}` +
+    `<span>${esc(tr(s.label))} <span class="muted">· ${esc(dlBytes(s.size))}${s.state === "skipped" ? ` · ${esc(t("dl.fs.skipped"))}` : ""}</span></span></li>`).join("");
+  $("ld-dl-log").textContent = (job.log || []).slice(-30).join("\n");
+  $("ld-dl-cancel").hidden = !running;
+  $("ld-dl-cancel").disabled = !!(cancelling || job.starting);
+  // after a download: where the model is now
+  const after = $("ld-dl-after"), prep = $("ld-dl-prep");
+  after.textContent = ""; prep.hidden = true;
+  if (job.phase === "done" && job.id) {
+    const rec = ((LD.models && LD.models.models) || []).find((r) => r.catalog && r.catalog.id === job.id && r.catalog.variant === job.variant);
+    after.textContent = !rec ? t("dl.after.missing") : t(`dl.after.${["ready", "prepare", "setup"].includes(rec.status) ? rec.status : "missing"}`, {n: rec.name});
+    if (rec && rec.status === "prepare") { prep.hidden = false; prep.dataset.prep = rec.id; }
+  }
+}
+function infoTip(r) {                                     // the catalog's note for a scanned file, or ""
+  const c = LD.dl.cat;
+  if (!r || !r.catalog || !c) return "";
+  const e = dlEntry(r.catalog.id), v = e && (e.variants || []).find((x) => x.id === r.catalog.variant);
+  return e ? tr(v && v.tip) || tr(e.tip) : "";
+}
+function initDownloads() {
+  $("ld-dl-open").onclick = () => toggleDl();
+  $("ld-dl-cancel").onclick = dlCancel;
+  $("ld-dl-prep").onclick = () => prepareModel($("ld-dl-prep").dataset.prep);
+}
+
 // ------------------------------------------------------------------ the view
 async function loadLoader() {
   if (!LD.built) buildLoader();
@@ -1034,6 +1338,7 @@ async function loadLoader() {
   st.textContent = v.loaded ? t("ld.state.loaded") : t("ld.state.unloaded");
   writeForm(v.form || v.safe_defaults);
   renderModels(v.models);
+  dlRefreshJob();                                      // a download that runs (or ended) on the server shows again
   await loadProfiles();
   if (v.plan) { LD.pred = {plan: v.plan, speed: v.speed, experts_total: v.experts_total, gpu_processes: v.gpu_processes, model_ready: true}; renderPrediction(LD.pred); }
   else predict(readForm());
