@@ -14,6 +14,11 @@ A model's status for Strata:
   native_expert_supported) - "Prepara" runs tools/iq_pack.py (--compat-bf16 when small projections are stored
   quantized, docs/ORCA.md) and the MTP tools (mtp_fetch/mtp_pack/mtp_rt, or mtp_overlay.py for a fine-tune that ships
   its own MTP draft GGUF in the same folder);
+* "setup" (Si avvia con il setup / Avvia): a Qwen3.6/3.8-35B-A3B file (general.architecture qwen35moe) that the
+  engine's own path for that family (src/qwen35) accepts by its header: the checks of check_qwen35moe, which repeat the
+  engine's load rules.  It has no pack and no separate MTP draft (the file's own MTP block drafts) and is started from
+  setup's run config (strata-qwen36-*.json, setup.py OWN_PATH_FAMILIES), not from the Loader: it is never offered to
+  load, prepare or serve from the Loader, and /v1/models does not list it;
 * "incompatible" (Non compatibile): with the reason (another architecture, expert formats without GPU kernels,
   missing shards, a truncated file, ...).  mmproj files are image projectors attached to the models of their folder,
   MTP draft GGUFs are drafters.
@@ -52,11 +57,17 @@ FTYPES = {0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5
           26: "IQ3_S", 27: "IQ3_M", 28: "IQ2_S", 29: "IQ2_M", 30: "IQ4_XS", 31: "IQ1_M", 32: "BF16", 36: "TQ1_0",
           37: "TQ2_0", 38: "MXFP4_MOE"}
 
-# The engine's GPU expert kernels (src/kernels/cuda/iq_kernels.cu): STRATA_GU_FMTS and STRATA_D_FMTS, and
-# native_expert_supported's block rules.  Q6_K gate/up only in an engine built with STRATA_Q6K_EXPERTS=ON.
-GU_TYPES = {16, 17, 18, 21, 22, 23, 29, 42, 12, 13, 6, 2, 3, 8}
-D_TYPES = {20, 23, 42, 7, 6, 2, 3, 8}
-Q6K_OPT_IN = 14
+# The engine's GPU expert kernels (src/kernels/cuda/iq_kernels.cu:645-654): STRATA_GU_FMTS and STRATA_D_FMTS, and
+# native_expert_supported's block rules (:3533).  The list is the one of an engine built with STRATA_Q6K_EXPERTS=ON, which
+# is CMakeLists.txt:83's default (ON since MODEL-UPDATE Phase 1; setup.py:279 "every engine has" the Q6_K kernels, and
+# setup requires an engine of 0.1.44 or later, setup.py MIN_ENGINE), so Q6_K (14) is a gate/up type here and a Q5_K /
+# Q6_K down (13, 14) is a down type: for Flash-Next's 640-wide experts native_expert_supported still refuses a K-quant
+# down (640 is not whole 256-blocks), for Qwen3.6's 512-wide ones it takes them.  This scanner used to refuse Q6_K
+# experts as an opt-in build's; only an engine built by hand with -DSTRATA_Q6K_EXPERTS=OFF lacks them.  NVFP4 (40) is
+# left to the unknown-format check (tools/gguf_reader.py has no NVFP4 block table for this scan's byte arithmetic).
+GU_TYPES = {16, 17, 18, 21, 22, 23, 29, 42, 12, 13, 14, 6, 2, 3, 8}
+D_TYPES = {20, 23, 42, 7, 6, 2, 3, 8, 13, 14}
+QWEN36_ARCH = "qwen35moe"
 # Qwen3.8-Flash-Next's geometry, the one Strata's kernels are written for (src/core/model geometry)
 QWEN_ARCH = "qwen4exp"
 QWEN_GEOMETRY = {"block_count": 48, "embedding_length": 2560, "expert_ff": 640, "hc": 4}
@@ -147,7 +158,7 @@ def set_default_model(model) -> tuple[str | None, dict | None]:
     rec = find(resolve_model_arg(model) or model)
     if rec is None:
         return None, msg(f"{model} is not in the models folder", f"{model} non è nella cartella dei modelli")
-    if rec["status"] == "incompatible":
+    if rec["status"] in ("incompatible", "setup"):     # "setup": started from its own run config, not served by default
         return None, msg(f"{rec['name']}: {rec['reason']['en']}", f"{rec['name']}: {rec['reason']['it']}")
     s["server_model"] = rec["id"]
     _write_json(settings_path(), s)
@@ -395,6 +406,9 @@ def summarize(meta: dict, tensors: list, data_start: int, size: int) -> dict:
         if name == "per_layer_token_embd.weight":
             ple = {"type": tn, "cols": dims[0] if dims else 0, "rows": dims[1] if len(dims) > 1 else 0, "bytes": nb or 0}
             continue
+        if arch == QWEN36_ARCH:                      # no pack: the engine reads the file as it is (no BF16 conversions)
+            dense += nb or 0
+            continue
         form = iq.form_of(name)
         elems = 1
         for d in dims:
@@ -418,7 +432,196 @@ def summarize(meta: dict, tensors: list, data_start: int, size: int) -> dict:
         "unknown": sorted(unknown), "compat": len(compat), "compat_some": compat[:4], "dense_bytes": dense,
         "ple": ple, "token_embd": "token_embd.weight" in names, "truncated": max_end > size,
         "data_start": data_start, "sampling": sampling_of(meta),
+        **({"q36": q36_summary(meta, tensors)} if arch == QWEN36_ARCH else {}),
     }
+
+
+# ------------------------------------------------------------------------------------------------ qwen35moe
+# Qwen3.6-35B-A3B and the files made from it (Qwen3.8-35B-A3B distills, Heretic, abliterations, Unsloth's sizes): the
+# family with an engine path of its own (src/qwen35, program/generate.cpp:2266-2287 picks it from general.architecture).
+# check_qwen35moe repeats what that path checks when it opens a file, from the file's header alone:
+#   guard    include/strata/artifact/gguf_reader.hpp:599-619 check_architecture_qwen35moe: 17 numeric keys, all present
+#            (nextn_predict_layers too), the MTP layers fewer than the blocks, full_attention_interval >= 2
+#   geometry include/strata/core/family_layout.hpp:30-95 geometry_from_gguf (values in range, key_length == value_length,
+#            inner_size == state_size * time_step_rank, ...) and src/qwen35/q36_engine.cu:1054 (head 256, state 128,
+#            conv 4, <= 512 experts, top-k <= 15)
+#   layout   family_layout.hpp:154-283 layer_tensors / global_tensors / check_gguf_layout: every tensor of the table
+#            with its exact shape, and (layout_table_complete) no tensor the table does not name
+#   types    q36_engine.cu:936-951 f32(): the norms, the router, ssm_alpha / ssm_beta, ssm_dt, ssm_a, ssm_conv1d, the
+#            shared-expert gate and the output norm only as F32, BF16, F16 or Q8_0 (llama.cpp's K-quants of ssm_alpha /
+#            ssm_beta are refused: exit(1) while loading); q36_engine.cu:1001-1008 mat(): the other matrices among
+#            native_mmvq_supported (native_mmvq.cu:2790); q36_engine.cu:1070-1076 the routed experts: gate and up of one
+#            type and native_expert_supported (iq_kernels.cu:3533) - so a Q4_K / Q3_K / Q2_K / IQ3_S / IQ3_XXS / MXFP4
+#            down has no kernel; iq_kernels.cu:3443 and :3511 the token embedding among is_iq() or BF16
+# What it cannot know: that the file runs.  "setup" means the header passes; nothing here ran a GPU.
+Q36_KEYS = ("block_count", "embedding_length", "attention.head_count", "attention.head_count_kv", "attention.key_length",
+            "attention.value_length", "expert_count", "expert_used_count", "expert_feed_forward_length",
+            "expert_shared_feed_forward_length", "ssm.conv_kernel", "ssm.state_size", "ssm.group_count",
+            "ssm.time_step_rank", "ssm.inner_size", "full_attention_interval", "nextn_predict_layers")
+Q36_F32_TYPES = {0, 1, 30}                      # F32, F16, BF16 (Q8_0 too, in whole blocks of 32)
+Q36_MAT_TYPES = {2, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18, 20, 21, 22, 23, 29, 42}      # native_mmvq_supported
+Q36_EMBD_TYPES = {16, 17, 18, 20, 21, 22, 23, 29, 42, 11, 12, 13, 14, 7, 6, 2, 3, 8, 40, 30}   # is_iq() or BF16
+Q36_MAX_FAILS = 3
+
+
+def q36_summary(meta: dict, tensors: list) -> dict:
+    """What check_qwen35moe needs of one file: the guard's keys, the vocabulary size, every tensor's name, shape, type."""
+    toks = meta.get("tokenizer.ggml.tokens")
+    vocab = toks.get("count") if isinstance(toks, dict) else None
+    return {"keys": {k: meta.get(f"{QWEN36_ARCH}.{k}") for k in Q36_KEYS}, "vocab": vocab if vocab and vocab > 0 else None,
+            "tensors": [[n, list(d), t] for n, d, t, _ in tensors]}
+
+
+def _isnum(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def q36_layout(k: dict, vocab: int) -> tuple[list, int, int]:
+    """(the layout table [(name, shape)], trunk layers, MTP layers) of family_layout.hpp layer_tensors / global_tensors
+    for qwen35moe, from the guard's keys."""
+    nx, nl = int(k["nextn_predict_layers"]), int(k["block_count"])
+    n, ne, ff, fs = int(k["embedding_length"]), int(k["expert_count"]), int(k["expert_feed_forward_length"]), \
+        int(k["expert_shared_feed_forward_length"])
+    nh, nkv, hd = int(k["attention.head_count"]), int(k["attention.head_count_kv"]), int(k["attention.key_length"])
+    state, kh, vh = int(k["ssm.state_size"]), int(k["ssm.group_count"]), int(k["ssm.time_step_rank"])
+    conv, vdim, interval = int(k["ssm.conv_kernel"]), int(k["ssm.inner_size"]), int(k["full_attention_interval"])
+    chan = 2 * state * kh + vdim
+    layers = nl - nx
+    table = [("token_embd.weight", [n, vocab]), ("output.weight", [n, vocab]), ("output_norm.weight", [n])]
+    for layer in range(layers + nx):
+        mtp = layer >= layers
+        attn = mtp or layer % interval == interval - 1
+        b = f"blk.{layer}."
+        t = [("ffn_gate_inp.weight", [n, ne]), ("ffn_gate_inp_shexp.weight", [n]), ("ffn_gate_shexp.weight", [n, fs]),
+             ("ffn_up_shexp.weight", [n, fs]), ("ffn_down_shexp.weight", [fs, n]), ("ffn_gate_exps.weight", [n, ff, ne]),
+             ("ffn_up_exps.weight", [n, ff, ne]), ("ffn_down_exps.weight", [ff, n, ne]), ("attn_norm.weight", [n]),
+             ("post_attention_norm.weight", [n])]
+        if not attn:
+            t += [("attn_qkv.weight", [n, chan]), ("attn_gate.weight", [n, vdim]), ("ssm_out.weight", [vdim, n]),
+                  ("ssm_conv1d.weight", [conv, chan]), ("ssm_alpha.weight", [n, vh]), ("ssm_beta.weight", [n, vh]),
+                  ("ssm_a", [vh]), ("ssm_dt.bias", [vh]), ("ssm_norm.weight", [state])]
+        else:
+            t += [("attn_q.weight", [n, 2 * nh * hd]), ("attn_k.weight", [n, nkv * hd]), ("attn_v.weight", [n, nkv * hd]),
+                  ("attn_output.weight", [nh * hd, n]), ("attn_q_norm.weight", [hd]), ("attn_k_norm.weight", [hd])]
+        if mtp:
+            t += [("nextn.eh_proj.weight", [2 * n, n]), ("nextn.enorm.weight", [n]), ("nextn.hnorm.weight", [n]),
+                  ("nextn.shared_head_norm.weight", [n])]
+        table += [(b + name, shape) for name, shape in t]
+    return table, layers, nx
+
+
+def check_qwen35moe(m: dict) -> dict | None:
+    """None when a qwen35moe file's header passes the engine's rules above, else the reason (English and Italian): the
+    first problems, the same kind from many layers counted once."""
+    q = m.get("q36")
+    if not q:
+        return None                                   # no header table (a summary of an older scan): file_summaries reads it again
+    k = q["keys"]
+    for key in Q36_KEYS:
+        v = k.get(key)
+        if v is None:
+            return msg(f"qwen35moe file without {QWEN36_ARCH}.{key}: the engine refuses it (the guard needs all of "
+                       f"{len(Q36_KEYS)} keys, nextn_predict_layers too)",
+                       f"file qwen35moe senza {QWEN36_ARCH}.{key}: il motore lo rifiuta (servono tutte le "
+                       f"{len(Q36_KEYS)} chiavi, anche nextn_predict_layers)")
+        if not _isnum(v):
+            return msg(f"{QWEN36_ARCH}.{key} is not a number: the engine refuses the file",
+                       f"{QWEN36_ARCH}.{key} non è un numero: il motore rifiuta il file")
+    nl, nx, interval = int(k["block_count"]), int(k["nextn_predict_layers"]), int(k["full_attention_interval"])
+    layers = nl - nx
+    n_exp, top_k = int(k["expert_count"]), int(k["expert_used_count"])
+    state, kh, vh = int(k["ssm.state_size"]), int(k["ssm.group_count"]), int(k["ssm.time_step_rank"])
+    vdim = int(k["ssm.inner_size"])
+    nh, nkv, hd = int(k["attention.head_count"]), int(k["attention.head_count_kv"]), int(k["attention.key_length"])
+    bad = None
+    if nx >= nl:
+        bad = ("nextn_predict_layers is not smaller than block_count", "nextn_predict_layers non è minore di block_count")
+    elif interval < 2:
+        bad = ("full_attention_interval must be at least 2", "full_attention_interval deve essere almeno 2")
+    elif (layers <= 0 or int(k["embedding_length"]) <= 0 or nh <= 0 or nkv <= 0 or hd <= 0 or n_exp <= 0 or top_k <= 0
+          or top_k > n_exp or int(k["expert_feed_forward_length"]) <= 0 or state <= 0 or kh <= 0 or vh <= 0
+          or int(k["ssm.conv_kernel"]) <= 0):
+        bad = ("a geometry key is zero or out of range", "una chiave della geometria è zero o fuori intervallo")
+    elif int(k["attention.value_length"]) != hd:
+        bad = ("attention.key_length differs from attention.value_length",
+               "attention.key_length è diverso da attention.value_length")
+    elif vdim != state * vh:
+        bad = ("ssm.inner_size is not ssm.state_size * ssm.time_step_rank",
+               "ssm.inner_size non è ssm.state_size * ssm.time_step_rank")
+    elif vh % kh or nh % nkv or layers % interval:
+        bad = ("the head, state-group or layer counts do not divide (time_step_rank / group_count, head_count / "
+               "head_count_kv, layers / full_attention_interval)",
+               "i conteggi di teste, gruppi di stato o strati non si dividono (time_step_rank / group_count, "
+               "head_count / head_count_kv, strati / full_attention_interval)")
+    elif hd != 256 or state != 128 or int(k["ssm.conv_kernel"]) != 4 or n_exp > 512 or top_k > 15:
+        bad = ("a geometry the engine's kernels do not take (head 256, state 128, conv 4, at most 512 experts, top-k at "
+               "most 15)", "una geometria che i kernel del motore non prendono (testa 256, stato 128, conv 4, al più 512 "
+               "esperti, top-k al più 15)")
+    if bad:
+        return msg(f"qwen35moe file the engine refuses: {bad[0]}", f"file qwen35moe che il motore rifiuta: {bad[1]}")
+    table, layers, nx = q36_layout(k, q.get("vocab") or 248320)
+    have = {name: (dims, tid) for name, dims, tid in q["tensors"]}
+    fails: dict = {}                                  # the message without its layer number -> [count, first English, first Italian]
+
+    def fail(en: str, it: str) -> None:
+        cur = fails.setdefault(re.sub(r"blk\.\d+", "blk.N", en), [0, en, it])
+        cur[0] += 1
+
+    def tname(t) -> str:
+        return GGML_TYPES.get(t, f"type{t}")
+
+    f32_names = ("attn_norm.weight", "post_attention_norm.weight", "ssm_alpha.weight", "ssm_beta.weight", "ssm_dt.bias",
+                 "ssm_a", "ssm_conv1d.weight", "ssm_norm.weight", "attn_q_norm.weight", "attn_k_norm.weight",
+                 "ffn_gate_inp.weight", "ffn_gate_inp_shexp.weight", "nextn.enorm.weight", "nextn.hnorm.weight",
+                 "nextn.shared_head_norm.weight", "output_norm.weight")
+    mat_names = ("attn_qkv.weight", "attn_gate.weight", "ssm_out.weight", "attn_q.weight", "attn_k.weight", "attn_v.weight",
+                 "attn_output.weight", "ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight",
+                 "nextn.eh_proj.weight", "output.weight")
+    for name, shape in table:
+        if name not in have:
+            fail(f"missing tensor {name}", f"manca il tensore {name}")
+            continue
+        dims, tid = have[name]
+        if list(dims) != shape:
+            fail(f"{name} is {dims}, the layout wants {shape}", f"{name} è {dims}, il layout vuole {shape}")
+            continue
+        base = re.sub(r"^blk\.\d+\.", "", name)
+        elems = 1
+        for d in dims:
+            elems *= d
+        if base in f32_names and not (tid in Q36_F32_TYPES or (tid == 8 and elems % 32 == 0)):
+            fail(f"{name} is {tname(tid)}: the engine reads this tensor only as F32, BF16, F16 or Q8_0",
+                 f"{name} è {tname(tid)}: il motore legge questo tensore solo come F32, BF16, F16 o Q8_0")
+        elif base in mat_names and tid not in Q36_MAT_TYPES:
+            fail(f"{name} is {tname(tid)}: no native matrix kernel for this format",
+                 f"{name} è {tname(tid)}: nessun kernel di matrici nativo per questo formato")
+        elif name == "token_embd.weight" and (tid not in Q36_EMBD_TYPES or dims[0] % 256):
+            fail(f"token_embd is {tname(tid)}: the engine reads rows of i-quants, K-quants, legacy quants and BF16 only",
+                 f"token_embd è {tname(tid)}: il motore legge righe solo di i-quant, K-quant, quant legacy e BF16")
+    named = {name for name, _ in table}
+    for name in have:
+        if name not in named:
+            fail(f"{name} is not in the qwen35moe layout", f"{name} non è nel layout qwen35moe")
+    n_embd, n_ff = int(k["embedding_length"]), int(k["expert_feed_forward_length"])
+    for layer in range(layers + nx):
+        g, u, d = (have.get(f"blk.{layer}.ffn_{r}_exps.weight") for r in ("gate", "up", "down"))
+        if not (g and u and d):
+            continue                                  # reported above as missing
+        if g[1] != u[1]:
+            fail(f"blk.{layer}: gate and up experts differ in format",
+                 f"blk.{layer}: gli esperti gate e up hanno formati diversi")
+        elif not expert_supported(g[1], d[1], n_embd, n_ff):
+            fail(f"blk.{layer}: experts {tname(g[1])}/{tname(d[1])} (gate-up/down): Strata has no GPU kernel for this pair",
+                 f"blk.{layer}: esperti {tname(g[1])}/{tname(d[1])} (gate-up/down): Strata non ha il kernel GPU per questa coppia")
+    if not fails:
+        return None
+    shown = list(fails.items())[:Q36_MAX_FAILS]
+    cnt = lambda c: f" (x{c})" if c > 1 else ""   # noqa: E731
+    more = len(fails) - len(shown)
+    en = "; ".join(f"{first}{cnt(c)}" for c, first, _ in (v for _, v in shown))
+    it = "; ".join(f"{itx}{cnt(c)}" for c, _, itx in (v for _, v in shown))
+    return msg(f"qwen35moe file the engine refuses: {en}" + (f"; and {more} more kind(s) of problem" if more else ""),
+               f"file qwen35moe che il motore rifiuta: {it}" + (f"; e altri {more} tipo/i di problema" if more else ""))
 
 
 # ------------------------------------------------------------------------------------------------ the scan
@@ -479,6 +682,9 @@ def file_summaries(paths: list[str], cache: dict, force: bool = False) -> tuple[
         hit = cache.get(p)
         # a summary cached before the sampling defaults were read is read again (once)
         fresh = hit and ("sampling" in hit.get("summary", {}) or "error" in hit.get("summary", {}))
+        # a qwen35moe summary cached before check_qwen35moe existed has no tensor table: read again (once)
+        if fresh and hit["summary"].get("arch") == QWEN36_ARCH and "q36" not in hit["summary"]:
+            fresh = False
         if not force and fresh and hit.get("size") == st.st_size and hit.get("mtime_ns") == st.st_mtime_ns:
             out[p] = hit["summary"]
             continue
@@ -534,9 +740,9 @@ def merged(paths: list[str], sums: dict) -> dict:
     """A model's shards as one: shard 1's metadata, every shard's tensors (each expert role and the PLE table say
     which shard holds them, 1-based)."""
     first = sums[paths[0]]
-    out = {k: v for k, v in first.items() if k not in ("experts", "types", "unknown", "compat_some")}
+    out = {k: v for k, v in first.items() if k not in ("experts", "types", "unknown", "compat_some", "q36")}
     types = collections.Counter()
-    experts, unknown, some = {}, set(), []
+    experts, unknown, some, q36_tensors = {}, set(), [], []
     out.update(dense_bytes=0, compat=0, ple=None, truncated=False, size=0)
     for i, p in enumerate(paths, 1):
         s = sums.get(p) or {}
@@ -554,13 +760,17 @@ def merged(paths: list[str], sums: dict) -> dict:
         out["truncated"] = out["truncated"] or bool(s.get("truncated"))
         if s.get("ple"):
             out["ple"] = {**s["ple"], "shard": i}
+        if first.get("q36") and s.get("q36"):
+            q36_tensors += s["q36"]["tensors"]
     out.update(types=dict(types.most_common()), experts=experts, unknown=sorted(unknown), compat_some=some[:4])
+    if first.get("q36"):
+        out["q36"] = {**first["q36"], "tensors": q36_tensors}
     return out
 
 
-def expert_supported(gu: int, d: int, n_embd: int, n_ff: int, q6k: bool = False) -> bool:
+def expert_supported(gu: int, d: int, n_embd: int, n_ff: int) -> bool:
     """iq_kernels.cu native_expert_supported: both formats among the kernels' and whole blocks per row."""
-    if (gu not in GU_TYPES and not (q6k and gu == Q6K_OPT_IN)) or d not in D_TYPES:
+    if gu not in GU_TYPES or d not in D_TYPES:
         return False
     qg = BLOCK_GEOMETRY.get(GGML_TYPES.get(gu, ""), (0, 0))[0]
     qd = BLOCK_GEOMETRY.get(GGML_TYPES.get(d, ""), (0, 0))[0]
@@ -580,9 +790,13 @@ def expert_formats(m: dict) -> list[tuple[str, str]]:
 def check_compatible(m: dict) -> dict | None:
     """None when Strata can run the merged model's tensors, else the reason (English and Italian)."""
     arch = m.get("arch")
+    if arch == QWEN36_ARCH:
+        return check_qwen35moe(m)
     if arch != QWEN_ARCH:
-        return msg(f"different architecture ({arch or 'unknown'}): Strata runs only Qwen3.8-Flash-Next (qwen4exp)",
-                   f"architettura diversa ({arch or 'sconosciuta'}): Strata esegue solo Qwen3.8-Flash-Next (qwen4exp)")
+        return msg(f"different architecture ({arch or 'unknown'}): Strata runs only Qwen3.8-Flash-Next (qwen4exp) and "
+                   "Qwen3.6/3.8-35B-A3B (qwen35moe)",
+                   f"architettura diversa ({arch or 'sconosciuta'}): Strata esegue solo Qwen3.8-Flash-Next (qwen4exp) e "
+                   "Qwen3.6/3.8-35B-A3B (qwen35moe)")
     exps = m.get("experts") or {}
     got = {"block_count": m.get("block_count"), "embedding_length": m.get("embedding_length"),
            "expert_ff": m.get("expert_ff"), "hc": m.get("hc")}
@@ -600,7 +814,7 @@ def check_compatible(m: dict) -> dict | None:
     if m.get("unknown"):
         return msg(f"tensor formats this reader does not know ({', '.join(m['unknown'])})",
                    f"formati di tensore che questo lettore non conosce ({', '.join(m['unknown'])})")
-    bad_gu, bad_d, q6k = set(), set(), False
+    bad_gu, bad_d = set(), set()
     for layer, roles in exps.items():
         g, u, dn = roles.get("gate"), roles.get("up"), roles.get("down")
         if not (g and u and dn):
@@ -611,10 +825,7 @@ def check_compatible(m: dict) -> dict | None:
         n_embd, n_ff = g["dims"][0], g["dims"][1]
         if expert_supported(g["t"], dn["t"], n_embd, n_ff):
             continue
-        if g["t"] == Q6K_OPT_IN and expert_supported(g["t"], dn["t"], n_embd, n_ff, q6k=True):
-            q6k = True
-            continue
-        if not expert_supported(g["t"], 8, n_embd, n_ff, q6k=True):
+        if not expert_supported(g["t"], 8, n_embd, n_ff):
             bad_gu.add(GGML_TYPES.get(g["t"], f"type{g['t']}"))
         if not expert_supported(8, dn["t"], n_embd, n_ff):
             bad_d.add(GGML_TYPES.get(dn["t"], f"type{dn['t']}"))
@@ -626,9 +837,6 @@ def check_compatible(m: dict) -> dict | None:
                                           f"down {', '.join(sorted(bad_d))}" if bad_d else "") if x)
         return msg(f"experts {', '.join(what)} ({roles_en}): Strata has no GPU kernels for this format",
                    f"esperti {', '.join(what)} ({roles_it}): Strata non ha i kernel GPU per questo formato")
-    if q6k:
-        return msg("Q6_K experts: only an engine built with STRATA_Q6K_EXPERTS=ON has their GPU kernels",
-                   "esperti Q6_K: solo un motore compilato con STRATA_Q6K_EXPERTS=ON ha i loro kernel GPU")
     return None
 
 
@@ -773,7 +981,7 @@ def model_record(first: str, members: list[str], sums: dict, folder: str | None,
         "compat_bf16": bool(m.get("compat")), "compat_tensors": m.get("compat", 0),
         "projectors": ctx["projectors"].get(norm(os.path.dirname(first)), []),
         "drafter": None, "pack": None, "mtp": None, "mtp_kind": None, "notes": [], "steps": [],
-        "slug": slug_of(first), "kind": "model",
+        "slug": slug_of(first), "kind": "model", "family": m.get("arch") or s1.get("arch"),
     }
     missing = [os.path.basename(p) for p in members if p not in found]
     reason = None
@@ -792,6 +1000,14 @@ def model_record(first: str, members: list[str], sums: dict, folder: str | None,
         reason = check_compatible(m)
     if reason:
         rec.update(status="incompatible", reason=reason)
+        return rec
+    if m.get("arch") == QWEN36_ARCH:                   # its own engine path: started from setup's run config, no pack or MTP runtime
+        rec.update(status="setup", reason=msg(
+            "compatible by its header, not run on a GPU here: it runs with Strata's setup / Avvia (its engine path has its "
+            "own run config, strata-qwen36-*.json), not from the Loader",
+            "compatibile dall'intestazione, non provato su una GPU qui: si avvia con il setup / Avvia di Strata (il suo "
+            "percorso del motore ha una configurazione propria, strata-qwen36-*.json), non dal Loader"),
+            status_label=msg("runs with setup", "si avvia con il setup / Avvia"))
         return rec
     drafters = ctx["drafters"].get(norm(os.path.dirname(first)), [])
     rec["drafter"] = drafters[0] if drafters else None
@@ -882,7 +1098,7 @@ def listing(current: str | None = None, force: bool = False, folder: str | None 
     ctx = {"projectors": projectors, "drafters": drafters, "packs": packs_index(), "registry": load_registry(),
            "hints": config_hints()}
     recs = [model_record(first, members, sums, folder, ctx) for first, members in groups.values()]
-    order = {"ready": 0, "prepare": 1, "incompatible": 2}
+    order = {"ready": 0, "prepare": 1, "setup": 2, "incompatible": 3}
     for r in recs:
         r["current"] = bool(current) and norm(r["id"]) == norm(current)
     recs.sort(key=lambda r: (order[r["status"]], not r["current"], r["name"].lower()))

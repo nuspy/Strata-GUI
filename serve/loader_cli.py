@@ -253,8 +253,8 @@ def resolve(base: Path, profile: str | None, port: int | None, check_only: bool,
             return 3, {"ok": False, "status": "not_found",
                        "error": f"model: {want} is neither a GGUF file nor a model of the models folder",
                        "error_it": f"modello: {want} non è un file GGUF né un modello della cartella dei modelli"}
-        if rec["status"] == "incompatible":
-            return 3, {"ok": False, "status": "incompatible", "error": f"model: {rec['name']}: {rec['reason']['en']}",
+        if rec["status"] in ("incompatible", "setup"):   # "setup": a qwen35moe file, started from setup's run config
+            return 3, {"ok": False, "status": rec["status"], "error": f"model: {rec['name']}: {rec['reason']['en']}",
                        "error_it": f"modello: {rec['name']}: {rec['reason']['it']}"}
         if rec["status"] == "prepare":
             hint = f'Avvia-Strata.ps1 --model "{rec["id"]}" -Prepara'

@@ -1,0 +1,2521 @@
+{
+ "version": 1,
+ "source": "research.json 2026-10-17 + setup.py constants + docs (see tools/build_model_catalog.py)",
+ "entries": [
+  {
+   "id": "qwen-original",
+   "arch": "qwen4exp",
+   "kind": "original",
+   "title": {
+    "en": "Qwen3.8-Flash-Next",
+    "it": "Qwen3.8-Flash-Next"
+   },
+   "by": "Qwen; GSQ-RCO quantisations by ISTA-DASLab",
+   "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+   "url": "https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "The original model in four sizes (2 to 3.5 bits); IQ3_S matches the full model on the published tests.",
+    "it": "Il modello originale in quattro misure (da 2 a 3,5 bit); IQ3_S eguaglia il modello completo nei test pubblicati."
+   },
+   "about": {
+    "en": "The original Qwen3.8-Flash-Next, unmodified, quantised by ISTA-DASLab with GSQ-RCO into four sizes: Q2_0 (2 bits), IQ2_XS, IQ3_XXS and IQ3_S (3.5 bits). All 512 experts of every layer are kept. Each size is two files: the first holds the model (its experts go to your RAM, the rest to the graphics card), the second is a 29 GB lookup table that stays on the SSD. docs/MODELS.md says IQ3_S matches the full model on the published tests. After the download, Prepare builds the pack and fetches the MTP draft layer (about 6 GB). Setup installs these same files.",
+    "it": "Qwen3.8-Flash-Next originale, non modificato, quantizzato da ISTA-DASLab con GSQ-RCO in quattro misure: Q2_0 (2 bit), IQ2_XS, IQ3_XXS e IQ3_S (3,5 bit). Tutti i 512 esperti di ogni strato sono tenuti. Ogni misura è fatta di due file: il primo contiene il modello (gli esperti vanno nella RAM, il resto sulla scheda grafica), il secondo è una tabella di consultazione da 29 GB che resta sull'SSD. docs/MODELS.md dice che IQ3_S eguaglia il modello completo nei test pubblicati. Dopo il download, «Prepara» costruisce il pack e scarica il livello di bozza MTP (circa 6 GB). Il setup installa questi stessi file."
+   },
+   "variants": [
+    {
+     "id": "Q2_0",
+     "quant": "Q2_0",
+     "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+     "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09",
+     "files": [
+      {
+       "path": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+       "size": 37623740192,
+       "sha256": "69820c02ec7d0b45ef2ebb19d6620299db749fe2aded7f39f93c6b88b199b720",
+       "role": "model"
+      },
+      {
+       "path": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 66423878624,
+     "total_bytes": 67331421632,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": 31.64,
+     "bits_per_weight": 2.25,
+     "ram": {
+      "gb": 48,
+      "min_gb": 32,
+      "min_vram_gb": 24,
+      "source": {
+       "en": "docs/MODELS.md, Pick by RAM",
+       "it": "docs/MODELS.md, «Pick by RAM»"
+      }
+     },
+     "tip": {
+      "en": "Q2_0: The original model; 2.25 bits per weight on the experts; same top token as Q8_0 in 80.60% of positions.",
+      "it": "Q2_0: Il modello originale; 2,25 bit per peso negli esperti; stesso token di Q8_0 nel 80,60% dei casi."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.25 bits per weight (gate and up: Q2_0; down: Q2_0). The attention uses IQ4_XS, Q3_K and Q5_K, the output head Q5_K and the token embedding Q3_K; the whole file averages 3.00 bits per weight. On the repository's own quality test (docs/QUANTS.md, 4,995 positions) it picks the same top token as Q8_0 in 80.60% of positions (mean KL 0.315). RAM: about 48 GB (docs/MODELS.md, Pick by RAM). It is documented to run on 32 GB with a 24 GB graphics card, slower, reading experts from the SSD. Compatibility: run on a GPU by this project (installed by setup, measured in docs/MODELS.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,25 bit per peso (gate e up: Q2_0; down: Q2_0). L'attenzione usa IQ4_XS, Q3_K e Q5_K, la testa di uscita Q5_K e l'embedding dei token Q3_K; l'intero file ha in media 3,00 bit per peso. Nel test di qualità del repository (docs/QUANTS.md, 4.995 posizioni) sceglie lo stesso token più probabile di Q8_0 nel 80,60% delle posizioni (KL medio 0,315). RAM: circa 48 GB (docs/MODELS.md, «Pick by RAM»). È documentato che parte con 32 GB con una scheda grafica da 24 GB, più lento, leggendo gli esperti dall'SSD. Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/MODELS.md)."
+     }
+    },
+    {
+     "id": "IQ2_XS",
+     "quant": "IQ2_XS",
+     "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+     "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09",
+     "files": [
+      {
+       "path": "IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+       "size": 39225954592,
+       "sha256": "92cee27ae5bbadcd732416a0f7a7f0acc092399dbbe8f5a5efa707c2ec0a49d7",
+       "role": "model"
+      },
+      {
+       "path": "IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 68026093024,
+     "total_bytes": 68933636032,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": 33.02,
+     "bits_per_weight": 2.348,
+     "ram": {
+      "gb": 48,
+      "min_gb": 32,
+      "min_vram_gb": 24,
+      "source": {
+       "en": "docs/MODELS.md, Pick by RAM",
+       "it": "docs/MODELS.md, «Pick by RAM»"
+      }
+     },
+     "tip": {
+      "en": "IQ2_XS: The original model; 2.35 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ2_XS: Il modello originale; 2,35 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.35 bits per weight (gate and up: IQ2_S, IQ2_XXS and IQ1_M; down: Q2_0). The attention uses IQ4_XS, Q6_K and IQ3_S, the output head IQ4_XS and the token embedding IQ4_XS; the whole file averages 3.08 bits per weight. How close it is to the full model is not measured. RAM: about 48 GB (docs/MODELS.md, Pick by RAM). It is documented to run on 32 GB with a 24 GB graphics card, slower, reading experts from the SSD. Compatibility: run on a GPU by this project (installed by setup, measured in docs/MODELS.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,35 bit per peso (gate e up: IQ2_S, IQ2_XXS e IQ1_M; down: Q2_0). L'attenzione usa IQ4_XS, Q6_K e IQ3_S, la testa di uscita IQ4_XS e l'embedding dei token IQ4_XS; l'intero file ha in media 3,08 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 48 GB (docs/MODELS.md, «Pick by RAM»). È documentato che parte con 32 GB con una scheda grafica da 24 GB, più lento, leggendo gli esperti dall'SSD. Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/MODELS.md)."
+     }
+    },
+    {
+     "id": "IQ3_XXS",
+     "quant": "IQ3_XXS",
+     "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+     "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09",
+     "files": [
+      {
+       "path": "IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+       "size": 47039860096,
+       "sha256": "219ea929900dfa9ef091f3aa473fdba6874b65fcb36526d7d851ac9e95856d15",
+       "role": "model"
+      },
+      {
+       "path": "IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 75839998528,
+     "total_bytes": 76747541536,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": 39.97,
+     "bits_per_weight": 2.842,
+     "ram": {
+      "gb": 60,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md, Pick by RAM",
+       "it": "docs/MODELS.md, «Pick by RAM»"
+      }
+     },
+     "tip": {
+      "en": "IQ3_XXS: The original model; 2.84 bits per weight on the experts; same top token as Q8_0 in 84.46% of positions.",
+      "it": "IQ3_XXS: Il modello originale; 2,84 bit per peso negli esperti; stesso token di Q8_0 nel 84,46% dei casi."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.84 bits per weight (gate and up: IQ3_S, IQ2_XS and IQ2_S; down: Q2_0 and IQ4_NL). The attention uses Q6_K, IQ4_XS and Q4_K, the output head Q5_K and the token embedding IQ3_S; the whole file averages 3.43 bits per weight. On the repository's own quality test (docs/QUANTS.md, 4,995 positions) it picks the same top token as Q8_0 in 84.46% of positions (mean KL 0.202). RAM: about 60 GB (docs/MODELS.md, Pick by RAM). Compatibility: run on a GPU by this project (installed by setup, measured in docs/MODELS.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,84 bit per peso (gate e up: IQ3_S, IQ2_XS e IQ2_S; down: Q2_0 e IQ4_NL). L'attenzione usa Q6_K, IQ4_XS e Q4_K, la testa di uscita Q5_K e l'embedding dei token IQ3_S; l'intero file ha in media 3,43 bit per peso. Nel test di qualità del repository (docs/QUANTS.md, 4.995 posizioni) sceglie lo stesso token più probabile di Q8_0 nel 84,46% delle posizioni (KL medio 0,202). RAM: circa 60 GB (docs/MODELS.md, «Pick by RAM»). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/MODELS.md)."
+     }
+    },
+    {
+     "id": "IQ3_S",
+     "quant": "IQ3_S",
+     "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+     "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09",
+     "files": [
+      {
+       "path": "IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+       "size": 54817524224,
+       "sha256": "4c1eb2ceb4915e1192f4f386021897bde56a97f40a0bb78bb86465e0f7d2aca3",
+       "role": "model"
+      },
+      {
+       "path": "IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 83617662656,
+     "total_bytes": 84525205664,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": 46.84,
+     "bits_per_weight": 3.331,
+     "ram": {
+      "gb": 62,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md, Pick by RAM",
+       "it": "docs/MODELS.md, «Pick by RAM»"
+      }
+     },
+     "tip": {
+      "en": "IQ3_S: The original model; 3.33 bits per weight on the experts; same top token as Q8_0 in 87.69% of positions.",
+      "it": "IQ3_S: Il modello originale; 3,33 bit per peso negli esperti; stesso token di Q8_0 nel 87,69% dei casi."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 3.33 bits per weight (gate and up: IQ2_S, IQ3_XXS and IQ3_S; down: IQ4_NL and Q2_0). The attention uses Q6_K, Q5_K and IQ4_XS, the output head Q6_K and the token embedding IQ4_XS; the whole file averages 3.78 bits per weight. On the repository's own quality test (docs/QUANTS.md, 4,995 positions) it picks the same top token as Q8_0 in 87.69% of positions (mean KL 0.144). RAM: about 62 GB (docs/MODELS.md, Pick by RAM). Compatibility: run on a GPU by this project (installed by setup, measured in docs/MODELS.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 3,33 bit per peso (gate e up: IQ2_S, IQ3_XXS e IQ3_S; down: IQ4_NL e Q2_0). L'attenzione usa Q6_K, Q5_K e IQ4_XS, la testa di uscita Q6_K e l'embedding dei token IQ4_XS; l'intero file ha in media 3,78 bit per peso. Nel test di qualità del repository (docs/QUANTS.md, 4.995 posizioni) sceglie lo stesso token più probabile di Q8_0 nel 87,69% delle posizioni (KL medio 0,144). RAM: circa 62 GB (docs/MODELS.md, «Pick by RAM»). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/MODELS.md)."
+     }
+    }
+   ]
+  },
+  {
+   "id": "qwen-coder",
+   "arch": "qwen4exp",
+   "kind": "coder",
+   "title": {
+    "en": "Qwen3.8-Flash-Next Coder",
+    "it": "Qwen3.8-Flash-Next Coder"
+   },
+   "by": "ISTA-DASLab",
+   "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+   "url": "https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "Half the experts, kept for code, tools and images: fits 32 GB of RAM; weaker outside code and English.",
+    "it": "Metà degli esperti, tenuti per codice, strumenti e immagini: sta in 32 GB di RAM; più debole fuori dal codice e dall'inglese."
+   },
+   "about": {
+    "en": "ISTA-DASLab's coding version: it keeps 256 of each layer's 512 experts, chosen on code (with agentic and image) data, and drops the rest; by its authors it keeps 91% of the full model's SWE-bench Verified score and 99% of LiveCodeBench (docs/MODELS.md). One size, IQ1_M (its experts are stored like IQ3_S). Shard 1 is 29.6 GB, so it fits a PC with 32 GB of RAM, runs a 262K context on 64 GB and reads long prompts the fastest of all the sizes. With half the experts gone it is weaker outside code and in languages other than English (an issue reported Chinese answers coming out wrong or looping where English was fine). For general use, or whenever the RAM allows, take a size that keeps every expert. It shares the original's second file and image encoder, so they are not downloaded twice.",
+    "it": "La versione per il codice di ISTA-DASLab: tiene 256 dei 512 esperti di ogni strato, scelti su dati di codice (anche agentici e di immagini), e scarta gli altri; secondo i suoi autori mantiene il 91% del punteggio SWE-bench Verified del modello completo e il 99% di LiveCodeBench (docs/MODELS.md). Una sola misura, IQ1_M (i suoi esperti sono memorizzati come IQ3_S). Lo shard 1 è di 29,6 GB: sta in un PC con 32 GB di RAM, regge un contesto di 262K con 64 GB e legge i prompt lunghi più in fretta di tutte le misure. Con metà degli esperti in meno è più debole fuori dal codice e nelle lingue diverse dall'inglese (una segnalazione riferiva risposte in cinese sbagliate o in ciclo dove l'inglese andava bene). Per l'uso generale, o quando la RAM lo permette, scegli una misura che tiene tutti gli esperti. Condivide il secondo file e l'encoder delle immagini con l'originale, quindi non si scaricano due volte."
+   },
+   "variants": [
+    {
+     "id": "IQ1_M",
+     "quant": "IQ1_M",
+     "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+     "revision": "5348543e0147355ac9cbcb031184a3546350988e",
+     "files": [
+      {
+       "path": "IQ1_M/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf",
+       "size": 29608446496,
+       "sha256": "e11083ba855e7666b48ea3f2db6a9c3a20c18751a012cc24f948de91b7087fad",
+       "role": "model"
+      },
+      {
+       "path": "IQ1_M/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 58408584928,
+     "total_bytes": 59316127936,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": 23.42,
+     "bits_per_weight": 3.331,
+     "ram": {
+      "gb": 32,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md, Pick by RAM",
+       "it": "docs/MODELS.md, «Pick by RAM»"
+      }
+     },
+     "tip": {
+      "en": "IQ1_M: Half the experts, for code; 3.33 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ1_M: Metà esperti, per il codice; 3,33 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 3.33 bits per weight (gate and up: IQ2_S, IQ3_XXS and IQ3_S; down: IQ4_NL and Q2_0). The attention uses Q6_K, Q5_K and IQ4_XS, the output head Q6_K and the token embedding IQ4_XS; the whole file averages 4.01 bits per weight. How close it is to the full model is not measured. RAM: about 32 GB (docs/MODELS.md, Pick by RAM). Compatibility: run on a GPU by this project (installed by setup, measured in docs/MODELS.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 3,33 bit per peso (gate e up: IQ2_S, IQ3_XXS e IQ3_S; down: IQ4_NL e Q2_0). L'attenzione usa Q6_K, Q5_K e IQ4_XS, la testa di uscita Q6_K e l'embedding dei token IQ4_XS; l'intero file ha in media 4,01 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 32 GB (docs/MODELS.md, «Pick by RAM»). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/MODELS.md)."
+     }
+    }
+   ]
+  },
+  {
+   "id": "swift",
+   "arch": "qwen4exp",
+   "kind": "finetune",
+   "title": {
+    "en": "Swift 1.5",
+    "it": "Swift 1.5"
+   },
+   "by": "UkisAI",
+   "repo": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+   "url": "https://huggingface.co/ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "Swift Open License 1.0",
+     "url": "https://huggingface.co/ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "A fine-tune that thinks much shorter before answering: sooner answers, about the same quality (its authors' numbers).",
+    "it": "Un fine-tune che ragiona molto più corto prima di rispondere: risposte prima, qualità simile (numeri dei suoi autori)."
+   },
+   "about": {
+    "en": "UkisAI's fine-tune of Qwen3.8-Flash-Next that thinks much shorter before answering, so you get the answer sooner with about the same quality: -63% thinking tokens and answers 1.8x sooner by its authors' numbers (docs/MODELS.md). Same speed per token, and about the same RAM as the same size of the original. Quantised with GSQ-RCO like the original (sizes IQ2_XS, IQ3_XXS and IQ3_S; its Q2_0 is not offered here, setup does not offer it either). The closeness numbers of docs/QUANTS.md are for the original's files; the Swift files are not measured.",
+    "it": "Il fine-tune di UkisAI di Qwen3.8-Flash-Next che ragiona molto più corto prima di rispondere: la risposta arriva prima con una qualità simile, -63% di token di ragionamento e risposte 1,8 volte più rapide secondo i numeri dei suoi autori (docs/MODELS.md). Stessa velocità per token e circa la stessa RAM della stessa misura dell'originale. Quantizzato con GSQ-RCO come l'originale (misure IQ2_XS, IQ3_XXS e IQ3_S; il suo Q2_0 qui non è offerto, nemmeno il setup lo offre). I numeri di vicinanza di docs/QUANTS.md valgono per i file dell'originale; i file Swift non sono misurati."
+   },
+   "variants": [
+    {
+     "id": "IQ2_XS",
+     "quant": "IQ2_XS",
+     "repo": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+     "revision": "99bb8f7f95c7aa7b24a36a7786a4f657b30f5d3d",
+     "files": [
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+       "size": 39788473344,
+       "sha256": "ca3b302d3d1eb6eddce3ea4acc79854e6cc5fdc0583e374a6a8b6bb67327743b",
+       "role": "model"
+      },
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00002-of-00002.gguf",
+       "size": 28363693824,
+       "sha256": "e4996a6de18fd49c58d9a0040fcfd73787db6407c51973f29884bee7b14c9dbb",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543520,
+       "sha256": "cd1140f4abba943ce8d9fa92fed8407e389954d26907efde7b72153c75bd8a60",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 68152167168,
+     "total_bytes": 69059710688,
+     "needs_compat_bf16": true,
+     "compat_tensors": 96,
+     "tested": "run",
+     "experts_gib": 33.02,
+     "bits_per_weight": 2.348,
+     "ram": {
+      "gb": 48,
+      "min_gb": 32,
+      "min_vram_gb": 24,
+      "source": {
+       "en": "docs/MODELS.md: about the RAM of the same size of the original",
+       "it": "docs/MODELS.md: circa la RAM della stessa misura dell'originale"
+      }
+     },
+     "tip": {
+      "en": "IQ2_XS: Thinks shorter; 2.35 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ2_XS: Pensa più corto; 2,35 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.35 bits per weight (gate and up: IQ2_S, IQ2_XXS and IQ1_M; down: Q2_0). The attention uses IQ4_XS, Q6_K and IQ3_S, the output head IQ4_XS and the token embedding IQ4_XS; the whole file averages 3.08 bits per weight. How close it is to the full model is not measured. RAM: about 48 GB (docs/MODELS.md: about the RAM of the same size of the original). It is documented to run on 32 GB with a 24 GB graphics card, slower, reading experts from the SSD. Prepare rounds 96 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). Compatibility: run on a GPU by this project (installed by setup).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,35 bit per peso (gate e up: IQ2_S, IQ2_XXS e IQ1_M; down: Q2_0). L'attenzione usa IQ4_XS, Q6_K e IQ3_S, la testa di uscita IQ4_XS e l'embedding dei token IQ4_XS; l'intero file ha in media 3,08 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 48 GB (docs/MODELS.md: circa la RAM della stessa misura dell'originale). È documentato che parte con 32 GB con una scheda grafica da 24 GB, più lento, leggendo gli esperti dall'SSD. «Prepara» arrotonda a BF16 96 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Compatibilità: provato su una GPU da questo progetto (installato dal setup)."
+     }
+    },
+    {
+     "id": "IQ3_XXS",
+     "quant": "IQ3_XXS",
+     "repo": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+     "revision": "99bb8f7f95c7aa7b24a36a7786a4f657b30f5d3d",
+     "files": [
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+       "size": 39785790560,
+       "sha256": "3bddaa667c750f63baca766df9433e1afd35a139f401c5ca5e7ff560ceff3d23",
+       "role": "model"
+      },
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf",
+       "size": 36180282560,
+       "sha256": "b0b15f782af71eb471909d2f3313b2927c324962f86c084325c247cd411a0160",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543520,
+       "sha256": "cd1140f4abba943ce8d9fa92fed8407e389954d26907efde7b72153c75bd8a60",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 75966073120,
+     "total_bytes": 76873616640,
+     "needs_compat_bf16": true,
+     "compat_tensors": 96,
+     "tested": "run",
+     "experts_gib": 39.97,
+     "bits_per_weight": 2.842,
+     "ram": {
+      "gb": 60,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: about the RAM of the same size of the original",
+       "it": "docs/MODELS.md: circa la RAM della stessa misura dell'originale"
+      }
+     },
+     "tip": {
+      "en": "IQ3_XXS: Thinks shorter; 2.84 bits per weight on the experts; its base IQ3_XXS scores 84.46% vs Q8_0 (not measured here).",
+      "it": "IQ3_XXS: Pensa più corto; 2,84 bit per peso negli esperti; il IQ3_XXS di base fa 84,46% vs Q8_0 (qui non misurato)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.84 bits per weight (gate and up: IQ3_S, IQ2_XS and IQ2_S; down: Q2_0 and IQ4_NL). The attention uses Q6_K, IQ4_XS and Q4_K, the output head Q5_K and the token embedding IQ3_S; the whole file averages 3.43 bits per weight. This build is not measured; the file it is made from (ISTA's IQ3_XXS) picks the same top token as Q8_0 in 84.46% of positions on the repository's own test (docs/QUANTS.md). RAM: about 60 GB (docs/MODELS.md: about the RAM of the same size of the original). Prepare rounds 96 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). Compatibility: run on a GPU by this project (installed by setup).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,84 bit per peso (gate e up: IQ3_S, IQ2_XS e IQ2_S; down: Q2_0 e IQ4_NL). L'attenzione usa Q6_K, IQ4_XS e Q4_K, la testa di uscita Q5_K e l'embedding dei token IQ3_S; l'intero file ha in media 3,43 bit per peso. Questa versione non è misurata; il file da cui deriva (IQ3_XXS di ISTA) sceglie lo stesso token più probabile di Q8_0 nel 84,46% delle posizioni nel test del repository (docs/QUANTS.md). RAM: circa 60 GB (docs/MODELS.md: circa la RAM della stessa misura dell'originale). «Prepara» arrotonda a BF16 96 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Compatibilità: provato su una GPU da questo progetto (installato dal setup)."
+     }
+    },
+    {
+     "id": "IQ3_S",
+     "quant": "IQ3_S",
+     "repo": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+     "revision": "99bb8f7f95c7aa7b24a36a7786a4f657b30f5d3d",
+     "files": [
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+       "size": 44900816736,
+       "sha256": "46cb3996cd1a17fe8bc5ae1f9bb16869480de5a03f17f868d6047a20a46edd3b",
+       "role": "model"
+      },
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+       "size": 38842920384,
+       "sha256": "70ce6fb48a94fe34bd7e9a53a526be68066c64b5a5077cdc82fb31350b66b608",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543520,
+       "sha256": "cd1140f4abba943ce8d9fa92fed8407e389954d26907efde7b72153c75bd8a60",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 83743737120,
+     "total_bytes": 84651280640,
+     "needs_compat_bf16": true,
+     "compat_tensors": 96,
+     "tested": "run",
+     "experts_gib": 46.84,
+     "bits_per_weight": 3.331,
+     "ram": {
+      "gb": 62,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: about the RAM of the same size of the original",
+       "it": "docs/MODELS.md: circa la RAM della stessa misura dell'originale"
+      }
+     },
+     "tip": {
+      "en": "IQ3_S: Thinks shorter; 3.33 bits per weight on the experts; its base IQ3_S scores 87.69% vs Q8_0 (not measured here).",
+      "it": "IQ3_S: Pensa più corto; 3,33 bit per peso negli esperti; il IQ3_S di base fa 87,69% vs Q8_0 (qui non misurato)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 3.33 bits per weight (gate and up: IQ2_S, IQ3_XXS and IQ3_S; down: IQ4_NL and Q2_0). The attention uses Q6_K, Q5_K and IQ4_XS, the output head Q6_K and the token embedding IQ4_XS; the whole file averages 3.79 bits per weight. This build is not measured; the file it is made from (ISTA's IQ3_S) picks the same top token as Q8_0 in 87.69% of positions on the repository's own test (docs/QUANTS.md). RAM: about 62 GB (docs/MODELS.md: about the RAM of the same size of the original). Prepare rounds 96 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). Compatibility: run on a GPU by this project (installed by setup).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 3,33 bit per peso (gate e up: IQ2_S, IQ3_XXS e IQ3_S; down: IQ4_NL e Q2_0). L'attenzione usa Q6_K, Q5_K e IQ4_XS, la testa di uscita Q6_K e l'embedding dei token IQ4_XS; l'intero file ha in media 3,79 bit per peso. Questa versione non è misurata; il file da cui deriva (IQ3_S di ISTA) sceglie lo stesso token più probabile di Q8_0 nel 87,69% delle posizioni nel test del repository (docs/QUANTS.md). RAM: circa 62 GB (docs/MODELS.md: circa la RAM della stessa misura dell'originale). «Prepara» arrotonda a BF16 96 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Compatibilità: provato su una GPU da questo progetto (installato dal setup)."
+     }
+    }
+   ]
+  },
+  {
+   "id": "unsloth",
+   "arch": "qwen4exp",
+   "kind": "quant",
+   "title": {
+    "en": "Qwen3.8-Flash-Next (Unsloth)",
+    "it": "Qwen3.8-Flash-Next (Unsloth)"
+   },
+   "by": "Unsloth",
+   "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+   "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "other (qwen-community-1.0)",
+     "url": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "The original at 4 to 8 bits (Unsloth Dynamic): closer to the full model than the 2-3-bit sizes, but 94 to 188 GB and more RAM.",
+    "it": "L'originale da 4 a 8 bit (Unsloth Dynamic): più vicino al modello completo delle misure da 2-3 bit, ma da 94 a 188 GB e più RAM."
+   },
+   "about": {
+    "en": "Unsloth's quantisations of the same model, from about 4 to 8 bits: UD-IQ4_XS, UD-Q4_K_XL, UD-Q5_K_XL, UD-Q6_K_XL and Q8_0. They keep the original's experts at more bits than the 2-3-bit sizes, so they need more RAM: setup keeps every expert in RAM where they and 16 GB more fit; with less RAM it keeps as many as fit and reads the rest from the SSD while it answers, which is much slower. Closeness is measured by the repository (docs/QUANTS.md): UD-Q6_K_XL 94.61%, UD-Q5_K_XL 94.55%, UD-Q4_K_XL 93.09% and UD-IQ4_XS 88.91% of positions pick the same top token as Q8_0, the reference. UD-Q5_K_XL, UD-Q6_K_XL and Q8_0 share two of their files (the output head and the 54 GB lookup table), so a second one is downloaded much faster.",
+    "it": "Le quantizzazioni di Unsloth dello stesso modello, da circa 4 a 8 bit: UD-IQ4_XS, UD-Q4_K_XL, UD-Q5_K_XL, UD-Q6_K_XL e Q8_0. Tengono gli esperti dell'originale a più bit delle misure da 2-3 bit, quindi servono più RAM: il setup tiene tutti gli esperti in RAM dove ci stanno insieme a 16 GB in più; con meno RAM ne tiene quanti ne stanno e legge il resto dall'SSD mentre risponde, molto più lento. La vicinanza è misurata dal repository (docs/QUANTS.md): UD-Q6_K_XL 94,61%, UD-Q5_K_XL 94,55%, UD-Q4_K_XL 93,09% e UD-IQ4_XS 88,91% delle posizioni scelgono lo stesso token più probabile di Q8_0, il riferimento. UD-Q5_K_XL, UD-Q6_K_XL e Q8_0 condividono due file (la testa di uscita e la tabella da 54 GB), quindi il secondo si scarica molto più in fretta."
+   },
+   "variants": [
+    {
+     "id": "UD-IQ4_XS",
+     "quant": "UD-IQ4_XS",
+     "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+     "revision": "38bb39ee97821de2c9009abb7e93950eec396e66",
+     "files": [
+      {
+       "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf",
+       "size": 10946624,
+       "sha256": "5ce89370720f8bf90890f439361282104c1aa1482d4013bb9a50923e758e71a4",
+       "role": "model"
+      },
+      {
+       "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00002-of-00003.gguf",
+       "size": 49835229856,
+       "sha256": "577a38a2392b40ca2193cea502e1d92f60b8cd370675d308e0ec21885d9daaa7",
+       "role": "model"
+      },
+      {
+       "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00003-of-00003.gguf",
+       "size": 43836407744,
+       "sha256": "d4634e6d84f0ebb0940be15c90d3790bf6464e3dea3a1cddc567dc0e83ad8833",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector",
+       "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+       "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+      }
+     ],
+     "model_bytes": 93682584224,
+     "total_bytes": 94590127232,
+     "needs_compat_bf16": true,
+     "compat_tensors": null,
+     "tested": "run",
+     "experts_gib": 55.4,
+     "bits_per_weight": null,
+     "ram": {
+      "gb": 72,
+      "min_gb": 48,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: every expert in RAM",
+       "it": "docs/MODELS.md: tutti gli esperti in RAM"
+      }
+     },
+     "tip": {
+      "en": "Unsloth's UD-IQ4_XS of the original, about 4-bit; same top token as Q8_0 in 88.91% of positions.",
+      "it": "UD-IQ4_XS di Unsloth dell'originale, circa 4 bit; stesso token di Q8_0 nel 88,91% dei casi."
+     },
+     "about": {
+      "en": "Unsloth's UD-IQ4_XS: IQ3_S gate/up experts with IQ4_NL (Q8_0 in five layers) downs; the attention, SSM and shared-expert projections are Q8_0 (docs/QUANTS.md). The routed experts take 55.4 GiB. On the repository's own quality test (docs/QUANTS.md, 4,995 positions) it picks the same top token as Q8_0 in 88.91% of positions (mean KL 0.101). RAM: about 72 GB (docs/MODELS.md: every expert in RAM). It is documented to run on 48 GB, slower, reading experts from the SSD. Prepare rounds the small projections that the file stores quantised to BF16 (setup writes --compat-bf16 for these files). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QUANTS.md).",
+      "it": "UD-IQ4_XS di Unsloth: esperti gate/up IQ3_S con down IQ4_NL (Q8_0 in cinque strati); le proiezioni di attenzione, SSM ed esperto condiviso sono Q8_0 (docs/QUANTS.md). Gli esperti instradati occupano 55,4 GiB. Nel test di qualità del repository (docs/QUANTS.md, 4.995 posizioni) sceglie lo stesso token più probabile di Q8_0 nel 88,91% delle posizioni (KL medio 0,101). RAM: circa 72 GB (docs/MODELS.md: tutti gli esperti in RAM). È documentato che parte con 48 GB, più lento, leggendo gli esperti dall'SSD. «Prepara» arrotonda a BF16 le piccole proiezioni che il file memorizza quantizzate (il setup scrive --compat-bf16 per questi file). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QUANTS.md)."
+     }
+    },
+    {
+     "id": "UD-Q4_K_XL",
+     "quant": "UD-Q4_K_XL",
+     "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+     "revision": "38bb39ee97821de2c9009abb7e93950eec396e66",
+     "files": [
+      {
+       "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+       "size": 10946624,
+       "sha256": "4448186216b3af4cc558bbce2c3213f01608f8f8b2e5267a9767971dd3ec8082",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf",
+       "size": 49859583136,
+       "sha256": "3f342f1c1580473f1ee94ddd5b28206e8c07a70fa1a366f59d1d6c922919a6c9",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf",
+       "size": 49376141504,
+       "sha256": "56758f40269cad5cd9b0d3d6fbae0f40f6d5be6de49e4ab392dbe83157d9cbd3",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf",
+       "size": 12087983520,
+       "sha256": "753bda48b98ba4f1636134a90a967de1b2d3908a236c026e464777342e53510a",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector",
+       "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+       "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+      }
+     ],
+     "model_bytes": 111334654784,
+     "total_bytes": 112242197792,
+     "needs_compat_bf16": true,
+     "compat_tensors": null,
+     "tested": "run",
+     "experts_gib": 71.7,
+     "bits_per_weight": null,
+     "ram": {
+      "gb": 88,
+      "min_gb": 48,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: every expert in RAM",
+       "it": "docs/MODELS.md: tutti gli esperti in RAM"
+      }
+     },
+     "tip": {
+      "en": "Unsloth's UD-Q4_K_XL of the original, 4-bit; same top token as Q8_0 in 93.09% of positions.",
+      "it": "UD-Q4_K_XL di Unsloth dell'originale, 4 bit; stesso token di Q8_0 nel 93,09% dei casi."
+     },
+     "about": {
+      "en": "Unsloth's UD-Q4_K_XL: Q4_K gate/up experts with Q5_1 (Q8_0 in five layers) downs; the attention, SSM and shared-expert projections are Q8_0 (docs/QUANTS.md). The routed experts take 71.7 GiB. On the repository's own quality test (docs/QUANTS.md, 4,995 positions) it picks the same top token as Q8_0 in 93.09% of positions (mean KL 0.056). RAM: about 88 GB (docs/MODELS.md: every expert in RAM). It is documented to run on 48 GB, slower, reading experts from the SSD. Prepare rounds the small projections that the file stores quantised to BF16 (setup writes --compat-bf16 for these files). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QUANTS.md).",
+      "it": "UD-Q4_K_XL di Unsloth: esperti gate/up Q4_K con down Q5_1 (Q8_0 in cinque strati); le proiezioni di attenzione, SSM ed esperto condiviso sono Q8_0 (docs/QUANTS.md). Gli esperti instradati occupano 71,7 GiB. Nel test di qualità del repository (docs/QUANTS.md, 4.995 posizioni) sceglie lo stesso token più probabile di Q8_0 nel 93,09% delle posizioni (KL medio 0,056). RAM: circa 88 GB (docs/MODELS.md: tutti gli esperti in RAM). È documentato che parte con 48 GB, più lento, leggendo gli esperti dall'SSD. «Prepara» arrotonda a BF16 le piccole proiezioni che il file memorizza quantizzate (il setup scrive --compat-bf16 per questi file). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QUANTS.md)."
+     }
+    },
+    {
+     "id": "UD-Q5_K_XL",
+     "quant": "UD-Q5_K_XL",
+     "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+     "revision": "38bb39ee97821de2c9009abb7e93950eec396e66",
+     "files": [
+      {
+       "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00001-of-00006.gguf",
+       "size": 10946618,
+       "sha256": "610922cdb1afe1094e95d7a3e86b12ee33317ebbf7320ac9344e21b6ae4bb69f",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00002-of-00006.gguf",
+       "size": 682434912,
+       "sha256": "494ca4ed3dbf97bc28da88af3890b8877b9032f909812d00c0526a9ca5e91d2e",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00003-of-00006.gguf",
+       "size": 54400261312,
+       "sha256": "34efd79a80a1ce540a517a5d56171924b66ce1c38b04c904f17ad6d8ef17cf20",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00004-of-00006.gguf",
+       "size": 49990245824,
+       "sha256": "9ee6bbe462e6830864382d629101490625b1c95afa15492b7ad550c7bed2dd13",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00005-of-00006.gguf",
+       "size": 49882416192,
+       "sha256": "0b2437f661f584030cb5aeb8fb1bb70f6422518a6746bfcc0304167c7b6b8beb",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q5_K_XL/Qwen3.8-Flash-Next-UD-Q5_K_XL-00006-of-00006.gguf",
+       "size": 3320101792,
+       "sha256": "55dd96c5ad0863b06b6393151b9ad0ac727b8d58a62e02a296ca5d5ddbfee4a3",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector",
+       "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+       "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+      }
+     ],
+     "model_bytes": 158286406650,
+     "total_bytes": 159193949658,
+     "needs_compat_bf16": true,
+     "compat_tensors": null,
+     "tested": "run",
+     "experts_gib": 91.6,
+     "bits_per_weight": null,
+     "ram": {
+      "gb": 108,
+      "min_gb": 48,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: every expert in RAM",
+       "it": "docs/MODELS.md: tutti gli esperti in RAM"
+      }
+     },
+     "tip": {
+      "en": "Unsloth's UD-Q5_K_XL of the original, 5-bit; same top token as Q8_0 in 94.55% of positions.",
+      "it": "UD-Q5_K_XL di Unsloth dell'originale, 5 bit; stesso token di Q8_0 nel 94,55% dei casi."
+     },
+     "about": {
+      "en": "Unsloth's UD-Q5_K_XL: Q5_K gate/up experts with Q8_0 downs; the attention, SSM and shared-expert projections are Q8_0 (docs/QUANTS.md). The routed experts take 91.6 GiB. On the repository's own quality test (docs/QUANTS.md, 4,995 positions) it picks the same top token as Q8_0 in 94.55% of positions (mean KL 0.038). RAM: about 108 GB (docs/MODELS.md: every expert in RAM). It is documented to run on 48 GB, slower, reading experts from the SSD. Prepare rounds the small projections that the file stores quantised to BF16 (setup writes --compat-bf16 for these files). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QUANTS.md).",
+      "it": "UD-Q5_K_XL di Unsloth: esperti gate/up Q5_K con down Q8_0; le proiezioni di attenzione, SSM ed esperto condiviso sono Q8_0 (docs/QUANTS.md). Gli esperti instradati occupano 91,6 GiB. Nel test di qualità del repository (docs/QUANTS.md, 4.995 posizioni) sceglie lo stesso token più probabile di Q8_0 nel 94,55% delle posizioni (KL medio 0,038). RAM: circa 108 GB (docs/MODELS.md: tutti gli esperti in RAM). È documentato che parte con 48 GB, più lento, leggendo gli esperti dall'SSD. «Prepara» arrotonda a BF16 le piccole proiezioni che il file memorizza quantizzate (il setup scrive --compat-bf16 per questi file). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QUANTS.md)."
+     }
+    },
+    {
+     "id": "UD-Q6_K_XL",
+     "quant": "UD-Q6_K_XL",
+     "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+     "revision": "38bb39ee97821de2c9009abb7e93950eec396e66",
+     "files": [
+      {
+       "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf",
+       "size": 10946624,
+       "sha256": "8bdc6bad55b6699f46f60708829932ff4018d7ac9bd309c388534fa31753bdb7",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00002-of-00006.gguf",
+       "size": 682434912,
+       "sha256": "494ca4ed3dbf97bc28da88af3890b8877b9032f909812d00c0526a9ca5e91d2e",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00003-of-00006.gguf",
+       "size": 54400261312,
+       "sha256": "34efd79a80a1ce540a517a5d56171924b66ce1c38b04c904f17ad6d8ef17cf20",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00004-of-00006.gguf",
+       "size": 49814108512,
+       "sha256": "0ea4b599880a5a52fcd9c188ba1443f646c69c96571904ddbd6a79246a01a997",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00005-of-00006.gguf",
+       "size": 49419317344,
+       "sha256": "9948e81ae8368144b135a7403d8c0f2cf9a6c2f9f692313865855b2832e696c9",
+       "role": "model"
+      },
+      {
+       "path": "UD-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00006-of-00006.gguf",
+       "size": 14838313984,
+       "sha256": "e4ae255234f42b18012f6d6eec5bf615b57479b7e0a0233c47436a321ffeec3f",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector",
+       "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+       "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+      }
+     ],
+     "model_bytes": 169165382688,
+     "total_bytes": 170072925696,
+     "needs_compat_bf16": true,
+     "compat_tensors": null,
+     "tested": "run",
+     "experts_gib": 101.7,
+     "bits_per_weight": null,
+     "ram": {
+      "gb": 118,
+      "min_gb": 48,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: every expert in RAM",
+       "it": "docs/MODELS.md: tutti gli esperti in RAM"
+      }
+     },
+     "tip": {
+      "en": "Unsloth's UD-Q6_K_XL of the original, 6-bit; same top token as Q8_0 in 94.61% of positions.",
+      "it": "UD-Q6_K_XL di Unsloth dell'originale, 6 bit; stesso token di Q8_0 nel 94,61% dei casi."
+     },
+     "about": {
+      "en": "Unsloth's UD-Q6_K_XL: Q6_K gate/up experts with Q8_0 downs; the attention, SSM and shared-expert projections are Q8_0 (docs/QUANTS.md). The routed experts take 101.7 GiB. On the repository's own quality test (docs/QUANTS.md, 4,995 positions) it picks the same top token as Q8_0 in 94.61% of positions (mean KL 0.033). RAM: about 118 GB (docs/MODELS.md: every expert in RAM). It is documented to run on 48 GB, slower, reading experts from the SSD. Prepare rounds the small projections that the file stores quantised to BF16 (setup writes --compat-bf16 for these files). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QUANTS.md).",
+      "it": "UD-Q6_K_XL di Unsloth: esperti gate/up Q6_K con down Q8_0; le proiezioni di attenzione, SSM ed esperto condiviso sono Q8_0 (docs/QUANTS.md). Gli esperti instradati occupano 101,7 GiB. Nel test di qualità del repository (docs/QUANTS.md, 4.995 posizioni) sceglie lo stesso token più probabile di Q8_0 nel 94,61% delle posizioni (KL medio 0,033). RAM: circa 118 GB (docs/MODELS.md: tutti gli esperti in RAM). È documentato che parte con 48 GB, più lento, leggendo gli esperti dall'SSD. «Prepara» arrotonda a BF16 le piccole proiezioni che il file memorizza quantizzate (il setup scrive --compat-bf16 per questi file). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QUANTS.md)."
+     }
+    },
+    {
+     "id": "Q8_0",
+     "quant": "Q8_0",
+     "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+     "revision": "38bb39ee97821de2c9009abb7e93950eec396e66",
+     "files": [
+      {
+       "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf",
+       "size": 10946624,
+       "sha256": "2dabcbb53ca537a7947bc7d20414fd464eeaf4d66d43021b5b2556cc87544ad2",
+       "role": "model"
+      },
+      {
+       "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00002-of-00006.gguf",
+       "size": 682434912,
+       "sha256": "494ca4ed3dbf97bc28da88af3890b8877b9032f909812d00c0526a9ca5e91d2e",
+       "role": "model"
+      },
+      {
+       "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00003-of-00006.gguf",
+       "size": 54400261312,
+       "sha256": "34efd79a80a1ce540a517a5d56171924b66ce1c38b04c904f17ad6d8ef17cf20",
+       "role": "model"
+      },
+      {
+       "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00004-of-00006.gguf",
+       "size": 49446841216,
+       "sha256": "bfa634025fabbd2658bf7694bc80b90e571699c768723f844c934c7ef06c691a",
+       "role": "model"
+      },
+      {
+       "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00005-of-00006.gguf",
+       "size": 49668930400,
+       "sha256": "232a8f14cc0fa4262e7efe8593774b136fe40909e39c7a020342ddaa27259a97",
+       "role": "model"
+      },
+      {
+       "path": "Q8_0/Qwen3.8-Flash-Next-Q8_0-00006-of-00006.gguf",
+       "size": 34015618784,
+       "sha256": "538a93bca918064983409a41187ad4c68640f9aced6f29564da8f551bf86d7a5",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907543008,
+       "sha256": "b1a82259702816a5330d7bd7607cd9676b11780e79ff7348c21103ff3ce49bd0",
+       "role": "projector",
+       "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+       "revision": "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+      }
+     ],
+     "model_bytes": 188225033248,
+     "total_bytes": 189132576256,
+     "needs_compat_bf16": true,
+     "compat_tensors": null,
+     "tested": "run",
+     "experts_gib": 119.5,
+     "bits_per_weight": null,
+     "ram": {
+      "gb": 136,
+      "min_gb": 48,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: every expert in RAM",
+       "it": "docs/MODELS.md: tutti gli esperti in RAM"
+      }
+     },
+     "tip": {
+      "en": "Unsloth's Q8_0 of the original, 8-bit; the quality reference.",
+      "it": "Q8_0 di Unsloth dell'originale, 8 bit; il riferimento di qualità."
+     },
+     "about": {
+      "en": "Unsloth's Q8_0: every expert Q8_0; the attention, SSM and shared-expert projections are Q8_0 (docs/QUANTS.md). The routed experts take 119.5 GiB. It is the reference of the repository's quality test: other sizes are scored against it. RAM: about 136 GB (docs/MODELS.md: every expert in RAM). It is documented to run on 48 GB, slower, reading experts from the SSD. Prepare rounds the small projections that the file stores quantised to BF16 (setup writes --compat-bf16 for these files). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QUANTS.md).",
+      "it": "Q8_0 di Unsloth: ogni esperto Q8_0; le proiezioni di attenzione, SSM ed esperto condiviso sono Q8_0 (docs/QUANTS.md). Gli esperti instradati occupano 119,5 GiB. È il riferimento del test di qualità del repository: le altre misure si confrontano con questo. RAM: circa 136 GB (docs/MODELS.md: tutti gli esperti in RAM). È documentato che parte con 48 GB, più lento, leggendo gli esperti dall'SSD. «Prepara» arrotonda a BF16 le piccole proiezioni che il file memorizza quantizzate (il setup scrive --compat-bf16 per questi file). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QUANTS.md)."
+     }
+    }
+   ]
+  },
+  {
+   "id": "nvfp4",
+   "arch": "qwen4exp",
+   "kind": "quant",
+   "title": {
+    "en": "Qwen3.8-Flash-Next (NVFP4)",
+    "it": "Qwen3.8-Flash-Next (NVFP4)"
+   },
+   "by": "NVFP4 packs by sergqwer (strata-nvfp4)",
+   "repo": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata",
+   "url": "https://huggingface.co/Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata",
+   "licenses": {
+    "repo": {
+     "label": "other (qwen-community-1.0)",
+     "url": "https://huggingface.co/Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "4-bit NVFP4 experts as a ready-made pack for NVIDIA cards (128 GB): install it with setup, not from this page.",
+    "it": "Esperti NVFP4 a 4 bit come pack già pronto per schede NVIDIA (128 GB): si installa con il setup, non da questa pagina."
+   },
+   "about": {
+    "en": "Ready-made packs of the original model with NVFP4 experts (GPTQ, by sergqwer's strata-nvfp4): 63.3 GiB of experts, a 128 GB download, about 80 GB of RAM to keep every expert in RAM. NVIDIA cards only (the AMD and Intel engines have no NVFP4 kernels); RTX 50 cards have FP4 tensor cores, other NVIDIA cards run it at 8-bit precision. The files are laid out as the engine reads them (a pack folder, a dense GGUF, the n-gram table and the embedding) and need a run config that only setup writes, so this page does not download them.",
+    "it": "Pack già pronti del modello originale con esperti NVFP4 (GPTQ, di strata-nvfp4 di sergqwer): 63,3 GiB di esperti, 128 GB da scaricare, circa 80 GB di RAM per tenere tutti gli esperti in RAM. Solo schede NVIDIA (i motori AMD e Intel non hanno i kernel NVFP4); le RTX 50 hanno i tensor core FP4, le altre schede NVIDIA lo eseguono a precisione di 8 bit. I file sono disposti come li legge il motore (una cartella pack, un GGUF denso, la tabella n-gram e l'embedding) e servono una configurazione di avvio che scrive solo il setup, quindi questa pagina non li scarica."
+   },
+   "setup_only": {
+    "command": "START-HERE.bat --setup --family nvfp4 --model NVFP4",
+    "family": "nvfp4",
+    "model": "NVFP4"
+   },
+   "variants": []
+  },
+  {
+   "id": "qwen36",
+   "arch": "qwen35moe",
+   "kind": "quant",
+   "title": {
+    "en": "Qwen3.6-35B-A3B (Unsloth)",
+    "it": "Qwen3.6-35B-A3B (Unsloth)"
+   },
+   "by": "Qwen; GGUFs with the MTP layer by Unsloth",
+   "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+   "url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF"
+    },
+    "base": {
+     "label": "Apache-2.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "A smaller cousin: 35B mixture of experts, 3B active, 22 to 38 GB; it runs on its own engine path and starts from setup.",
+    "it": "Un cugino più piccolo: 35B a miscela di esperti, 3B attivi, da 22 a 38 GB; ha un percorso del motore proprio e parte dal setup."
+   },
+   "about": {
+    "en": "Qwen3.6-35B-A3B (35B mixture of experts, 3B active, 256 experts with top-8), in Unsloth's GGUFs that keep the model's own MTP layer. It is a smaller cousin of Qwen3.8-Flash-Next with the same tokenizer, on an engine path of its own (src/qwen35): there is no pack and no separate draft layer, and it is started by setup's run config, not from the Loader. UD-Q4_K_XL, UD-Q6_K_XL and Q8_0 are what setup installs and docs/QWEN36.md measures. The other sizes (UD-Q4_K_M, UD-Q5_K_S, UD-Q5_K_M, UD-Q5_K_XL, UD-Q6_K) pass the engine's header rules but were not run, and no closeness number is measured for any of them. Unsloth's smaller files (UD-IQ4_XS, UD-Q4_K_S, UD-Q3_*) are not offered: the engine refuses them.",
+    "it": "Qwen3.6-35B-A3B (35B a miscela di esperti, 3B attivi, 256 esperti con top-8), nei GGUF di Unsloth che tengono il livello MTP del modello. È un cugino più piccolo di Qwen3.8-Flash-Next con lo stesso tokenizer, con un percorso del motore proprio (src/qwen35): non c'è pack né livello di bozza separato, e parte dalla configurazione del setup, non dal Loader. UD-Q4_K_XL, UD-Q6_K_XL e Q8_0 sono quelli che il setup installa e che docs/QWEN36.md misura. Le altre misure (UD-Q4_K_M, UD-Q5_K_S, UD-Q5_K_M, UD-Q5_K_XL, UD-Q6_K) passano le regole di intestazione del motore ma non sono state provate, e per nessuna c'è una misura di vicinanza. I file più piccoli di Unsloth (UD-IQ4_XS, UD-Q4_K_S, UD-Q3_*) non sono offerti: il motore li rifiuta."
+   },
+   "variants": [
+    {
+     "id": "UD-Q4_K_XL",
+     "quant": "UD-Q4_K_XL",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+       "size": 22853663008,
+       "sha256": "55983c5a75a1ab969824077b3bb3de4146e82a9234072b48ad4e8f92ad3fe9f1",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 22853663008,
+     "total_bytes": 23752946592,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": null,
+     "bits_per_weight": 4.876,
+     "ram": {
+      "gb": 32,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "setup.py: the file plus room for the system",
+       "it": "setup.py: il file più lo spazio per il sistema"
+      }
+     },
+     "tip": {
+      "en": "UD-Q4_K_XL: Unsloth's Qwen3.6 file; 4.88 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "UD-Q4_K_XL: File Qwen3.6 di Unsloth; 4,88 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 4.88 bits per weight (gate and up: Q4_K and Q5_K; down: Q5_K and Q6_K). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 5.15 bits per weight. How close it is to the full model is not measured. RAM: about 32 GB (setup.py: the file plus room for the system). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QWEN36.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 4,88 bit per peso (gate e up: Q4_K e Q5_K; down: Q5_K e Q6_K). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 5,15 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 32 GB (setup.py: il file più lo spazio per il sistema). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QWEN36.md)."
+     }
+    },
+    {
+     "id": "UD-Q6_K_XL",
+     "quant": "UD-Q6_K_XL",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-UD-Q6_K_XL.gguf",
+       "size": 32611711264,
+       "sha256": "35fce994cd36104a7dc1bd8a4bdf13778145664c00fdef6773aebc9246e5019c",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 32611711264,
+     "total_bytes": 33510994848,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": null,
+     "bits_per_weight": 7.24,
+     "ram": {
+      "gb": 44,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "setup.py: the file plus room for the system",
+       "it": "setup.py: il file più lo spazio per il sistema"
+      }
+     },
+     "tip": {
+      "en": "UD-Q6_K_XL: Unsloth's Qwen3.6 file; 7.24 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "UD-Q6_K_XL: File Qwen3.6 di Unsloth; 7,24 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 7.24 bits per weight (gate and up: Q6_K and Q8_0; down: Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 7.35 bits per weight. How close it is to the full model is not measured. RAM: about 44 GB (setup.py: the file plus room for the system). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QWEN36.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 7,24 bit per peso (gate e up: Q6_K e Q8_0; down: Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 7,35 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 44 GB (setup.py: il file più lo spazio per il sistema). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QWEN36.md)."
+     }
+    },
+    {
+     "id": "Q8_0",
+     "quant": "Q8_0",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-Q8_0.gguf",
+       "size": 37801097504,
+       "sha256": "c1283d8b80c3e38b2735ddbc9766d3b3126f44d6c484be419d4e101d09a76131",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 37801097504,
+     "total_bytes": 38700381088,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "run",
+     "experts_gib": null,
+     "bits_per_weight": 8.5,
+     "ram": {
+      "gb": 52,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "setup.py: the file plus room for the system",
+       "it": "setup.py: il file più lo spazio per il sistema"
+      }
+     },
+     "tip": {
+      "en": "Q8_0: Unsloth's Qwen3.6 file; 8.50 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "Q8_0: File Qwen3.6 di Unsloth; 8,50 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 8.50 bits per weight (gate and up: Q8_0; down: Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 8.52 bits per weight. How close it is to the full model is not measured. RAM: about 52 GB (setup.py: the file plus room for the system). Compatibility: run on a GPU by this project (installed by setup, measured in docs/QWEN36.md).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 8,50 bit per peso (gate e up: Q8_0; down: Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 8,52 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 52 GB (setup.py: il file più lo spazio per il sistema). Compatibilità: provato su una GPU da questo progetto (installato dal setup, misurato in docs/QWEN36.md)."
+     }
+    },
+    {
+     "id": "UD-Q4_K_M",
+     "quant": "UD-Q4_K_M",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+       "size": 22663387424,
+       "sha256": "0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 22663387424,
+     "total_bytes": 23562671008,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 4.859,
+     "ram": {
+      "gb": null,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "",
+       "it": ""
+      }
+     },
+     "tip": {
+      "en": "UD-Q4_K_M: Unsloth's Qwen3.6 file; 4.86 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "UD-Q4_K_M: File Qwen3.6 di Unsloth; 4,86 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 4.86 bits per weight (gate and up: Q4_K; down: Q5_K and Q6_K). The attention uses Q8_0, the output head Q6_K and the token embedding Q8_0; the whole file averages 5.10 bits per weight. How close it is to the full model is not measured. RAM: not measured for this size. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 4,86 bit per peso (gate e up: Q4_K; down: Q5_K e Q6_K). L'attenzione usa Q8_0, la testa di uscita Q6_K e l'embedding dei token Q8_0; l'intero file ha in media 5,10 bit per peso. La vicinanza al modello completo non è misurata. RAM: non misurata per questa misura. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "UD-Q5_K_S",
+     "quant": "UD-Q5_K_S",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-UD-Q5_K_S.gguf",
+       "size": 25538017568,
+       "sha256": "b773526fab7e47cd2da8f51c20f986f7912f0aee56811265839650c4bfd1a098",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 25538017568,
+     "total_bytes": 26437301152,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 5.526,
+     "ram": {
+      "gb": null,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "",
+       "it": ""
+      }
+     },
+     "tip": {
+      "en": "UD-Q5_K_S: Unsloth's Qwen3.6 file; 5.53 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "UD-Q5_K_S: File Qwen3.6 di Unsloth; 5,53 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 5.53 bits per weight (gate and up: Q5_K; down: Q5_K and Q6_K). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 5.75 bits per weight. How close it is to the full model is not measured. RAM: not measured for this size. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 5,53 bit per peso (gate e up: Q5_K; down: Q5_K e Q6_K). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 5,75 bit per peso. La vicinanza al modello completo non è misurata. RAM: non misurata per questa misura. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "UD-Q5_K_M",
+     "quant": "UD-Q5_K_M",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-UD-Q5_K_M.gguf",
+       "size": 27087812896,
+       "sha256": "8ca8224c5519b50f286b9739f9ab1c2bc0759e02cfb6cbf48a09f0759eb2d319",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 27087812896,
+     "total_bytes": 27987096480,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 5.901,
+     "ram": {
+      "gb": null,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "",
+       "it": ""
+      }
+     },
+     "tip": {
+      "en": "UD-Q5_K_M: Unsloth's Qwen3.6 file; 5.90 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "UD-Q5_K_M: File Qwen3.6 di Unsloth; 5,90 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 5.90 bits per weight (gate and up: Q5_K; down: Q6_K and Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 6.10 bits per weight. How close it is to the full model is not measured. RAM: not measured for this size. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 5,90 bit per peso (gate e up: Q5_K; down: Q6_K e Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 6,10 bit per peso. La vicinanza al modello completo non è misurata. RAM: non misurata per questa misura. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "UD-Q5_K_XL",
+     "quant": "UD-Q5_K_XL",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf",
+       "size": 27159116064,
+       "sha256": "9de9a9420f61a0bb59bb2ca1ea170a6a57f6821fa1deec915bcaef523730a919",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 27159116064,
+     "total_bytes": 28058399648,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 5.919,
+     "ram": {
+      "gb": null,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "",
+       "it": ""
+      }
+     },
+     "tip": {
+      "en": "UD-Q5_K_XL: Unsloth's Qwen3.6 file; 5.92 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "UD-Q5_K_XL: File Qwen3.6 di Unsloth; 5,92 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 5.92 bits per weight (gate and up: Q5_K and Q6_K; down: Q6_K and Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 6.12 bits per weight. How close it is to the full model is not measured. RAM: not measured for this size. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 5,92 bit per peso (gate e up: Q5_K e Q6_K; down: Q6_K e Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 6,12 bit per peso. La vicinanza al modello completo non è misurata. RAM: non misurata per questa misura. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "UD-Q6_K",
+     "quant": "UD-Q6_K",
+     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+     "revision": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-UD-Q6_K.gguf",
+       "size": 30011242784,
+       "sha256": "49935b04ad883c2f3d4da61f65b609d447dad67d0b08453b90abb09a1bb35464",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-F16.gguf",
+       "size": 899283584,
+       "sha256": "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 30011242784,
+     "total_bytes": 30910526368,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 6.61,
+     "ram": {
+      "gb": null,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "",
+       "it": ""
+      }
+     },
+     "tip": {
+      "en": "UD-Q6_K: Unsloth's Qwen3.6 file; 6.61 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "UD-Q6_K: File Qwen3.6 di Unsloth; 6,61 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 6.61 bits per weight (gate and up: Q6_K; down: Q6_K and Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 6.76 bits per weight. How close it is to the full model is not measured. RAM: not measured for this size. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 6,61 bit per peso (gate e up: Q6_K; down: Q6_K e Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 6,76 bit per peso. La vicinanza al modello completo non è misurata. RAM: non misurata per questa misura. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    }
+   ]
+  },
+  {
+   "id": "sc117-abliterated",
+   "arch": "qwen4exp",
+   "kind": "uncensored",
+   "title": {
+    "en": "Qwen3.8-Flash-Next abliterated (SC117)",
+    "it": "Qwen3.8-Flash-Next abliterato (SC117)"
+   },
+   "by": "SC117",
+   "repo": "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+   "url": "https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "The original with its refusals removed by swapping 144 tensors; GSQ-RCO sizes, speed measured equal to the original on IQ3_S.",
+    "it": "L'originale senza i rifiuti, sostituendo 144 tensori; taglie GSQ-RCO, velocità misurata uguale all'originale su IQ3_S."
+   },
+   "about": {
+    "en": "An abliterated build of ISTA-DASLab's GSQ-RCO files. Method: 144 tensors that write into the residual stream (ssm_out, attn_output, ffn_down_shexp, ffn_down_exps, in all 48 layers) were replaced by the corresponding tensors of orcarouter's abliterated release; the other 1,079 tensors are byte-identical to ISTA's. Its second file (the 28.8 GB lookup table) is ISTA's, so a PC that has the original skips that download. Measured by its authors on the Strata engine (IQ3_S, dual GPU): decode 104.5 -> 104.4 tokens/s and draft acceptance 66.5% -> 67.1%. What is not measured: refusal rate, KL, perplexity or any benchmark of the transplanted model (the authors ran a one-prompt spot check and say not to read it as an evaluation). The MTP draft head it ships is the stock one, not abliterated.",
+    "it": "Una versione abliterata dei file GSQ-RCO di ISTA-DASLab. Metodo: 144 tensori che scrivono nel flusso residuo (ssm_out, attn_output, ffn_down_shexp, ffn_down_exps, in tutti i 48 strati) sono stati sostituiti dai tensori corrispondenti della versione abliterata di orcarouter; gli altri 1.079 tensori sono identici byte per byte a quelli di ISTA. Il secondo file (la tabella da 28,8 GB) è quello di ISTA, quindi un PC che ha l'originale salta quel download. Misurato dagli autori sul motore Strata (IQ3_S, due GPU): decodifica 104,5 -> 104,4 token/s e accettazione della bozza 66,5% -> 67,1%. Non è misurato: tasso di rifiuto, KL, perplessità o un benchmark del modello trapiantato (gli autori hanno fatto una prova con un solo prompt e dicono di non leggerla come una valutazione). La testa di bozza MTP inclusa è quella di serie, non abliterata."
+   },
+   "variants": [
+    {
+     "id": "Q2_0",
+     "quant": "Q2_0",
+     "repo": "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+     "revision": "eec4e10a2c29b440a2ae85591fa11569ce752963",
+     "files": [
+      {
+       "path": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-Q2_0-00001-of-00002.gguf",
+       "size": 38021379872,
+       "sha256": "1620faf21c845524cbe38dcbbaf850b8d155c2299df05d8b7bfb43b642c4647e",
+       "role": "model"
+      },
+      {
+       "path": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-Q2_0-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907542944,
+       "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355",
+       "role": "projector"
+      },
+      {
+       "path": "strata/rt/dense.bin",
+       "size": 116099072,
+       "sha256": "c724dc0b0822ada5d2977bf5bde821605feabaa64ea2e0045b67ca656329070a",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.bin"
+       }
+      },
+      {
+       "path": "strata/rt/dense.txt",
+       "size": 1880,
+       "sha256": "8773c81ebb0986e37fe94a8a9933e87be48b1fabc6889a0106bcdab179d1c2ac",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.txt"
+       }
+      },
+      {
+       "path": "strata/rt/draft_vocab.bin",
+       "size": 425196,
+       "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/draft_vocab.bin"
+       }
+      },
+      {
+       "path": "strata/rt/experts.bin",
+       "size": 707788800,
+       "sha256": "09398406be61f1f54c93861f449e48b8df0bfccbc9ec9b2b7636775a6ea9244f",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/experts.bin"
+       }
+      }
+     ],
+     "model_bytes": 66821518304,
+     "total_bytes": 68553376196,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": 31.64,
+     "bits_per_weight": 2.25,
+     "ram": {
+      "gb": 48,
+      "min_gb": 32,
+      "min_vram_gb": 24,
+      "source": {
+       "en": "docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger",
+       "it": "docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande"
+      }
+     },
+     "tip": {
+      "en": "Q2_0: Uncensored original; 2.25 bits per weight on the experts; its base Q2_0 scores 80.60% vs Q8_0 (not measured here).",
+      "it": "Q2_0: Originale senza censure; 2,25 bit per peso negli esperti; il Q2_0 di base fa 80,60% vs Q8_0 (qui non misurato)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.25 bits per weight (gate and up: Q2_0; down: Q2_0). The attention uses Q8_0, IQ4_XS and Q3_K, the output head Q5_K and the token embedding Q3_K; the whole file averages 3.02 bits per weight. This build is not measured; the file it is made from (ISTA's Q2_0) picks the same top token as Q8_0 in 80.60% of positions on the repository's own test (docs/QUANTS.md). RAM: about 48 GB (docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger). It is documented to run on 32 GB with a 24 GB graphics card, slower, reading experts from the SSD. It ships a ready MTP draft runtime (0.77 GB, the stock draft head, not abliterated) that is the same files Prepare would build from a 5.5 GB download, so this page downloads it too. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,25 bit per peso (gate e up: Q2_0; down: Q2_0). L'attenzione usa Q8_0, IQ4_XS e Q3_K, la testa di uscita Q5_K e l'embedding dei token Q3_K; l'intero file ha in media 3,02 bit per peso. Questa versione non è misurata; il file da cui deriva (Q2_0 di ISTA) sceglie lo stesso token più probabile di Q8_0 nel 80,60% delle posizioni nel test del repository (docs/QUANTS.md). RAM: circa 48 GB (docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande). È documentato che parte con 32 GB con una scheda grafica da 24 GB, più lento, leggendo gli esperti dall'SSD. Include un runtime di bozza MTP già pronto (0,77 GB, la testa di bozza di serie, non abliterata) che è uguale ai file che «Prepara» costruirebbe da un download di 5,5 GB, quindi questa pagina lo scarica anch'esso. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "IQ2_XS",
+     "quant": "IQ2_XS",
+     "repo": "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+     "revision": "eec4e10a2c29b440a2ae85591fa11569ce752963",
+     "files": [
+      {
+       "path": "IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ2_XS-00001-of-00002.gguf",
+       "size": 39665015072,
+       "sha256": "4acc3ebb5050d20117bdc77fc39200e709dfe2b2367f3522c95b9112a30aff81",
+       "role": "model"
+      },
+      {
+       "path": "IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ2_XS-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907542944,
+       "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355",
+       "role": "projector"
+      },
+      {
+       "path": "strata/rt/dense.bin",
+       "size": 116099072,
+       "sha256": "c724dc0b0822ada5d2977bf5bde821605feabaa64ea2e0045b67ca656329070a",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.bin"
+       }
+      },
+      {
+       "path": "strata/rt/dense.txt",
+       "size": 1880,
+       "sha256": "8773c81ebb0986e37fe94a8a9933e87be48b1fabc6889a0106bcdab179d1c2ac",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.txt"
+       }
+      },
+      {
+       "path": "strata/rt/draft_vocab.bin",
+       "size": 425196,
+       "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/draft_vocab.bin"
+       }
+      },
+      {
+       "path": "strata/rt/experts.bin",
+       "size": 707788800,
+       "sha256": "09398406be61f1f54c93861f449e48b8df0bfccbc9ec9b2b7636775a6ea9244f",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/experts.bin"
+       }
+      }
+     ],
+     "model_bytes": 68465153504,
+     "total_bytes": 70197011396,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": 33.02,
+     "bits_per_weight": 2.348,
+     "ram": {
+      "gb": 48,
+      "min_gb": 32,
+      "min_vram_gb": 24,
+      "source": {
+       "en": "docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger",
+       "it": "docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande"
+      }
+     },
+     "tip": {
+      "en": "IQ2_XS: Uncensored original; 2.35 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ2_XS: Originale senza censure; 2,35 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.35 bits per weight (gate and up: IQ2_S, IQ2_XXS and IQ1_M; down: Q2_0). The attention uses IQ4_XS, Q8_0 and Q6_K, the output head IQ4_XS and the token embedding IQ4_XS; the whole file averages 3.10 bits per weight. How close it is to the full model is not measured. RAM: about 48 GB (docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger). It is documented to run on 32 GB with a 24 GB graphics card, slower, reading experts from the SSD. It ships a ready MTP draft runtime (0.77 GB, the stock draft head, not abliterated) that is the same files Prepare would build from a 5.5 GB download, so this page downloads it too. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,35 bit per peso (gate e up: IQ2_S, IQ2_XXS e IQ1_M; down: Q2_0). L'attenzione usa IQ4_XS, Q8_0 e Q6_K, la testa di uscita IQ4_XS e l'embedding dei token IQ4_XS; l'intero file ha in media 3,10 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 48 GB (docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande). È documentato che parte con 32 GB con una scheda grafica da 24 GB, più lento, leggendo gli esperti dall'SSD. Include un runtime di bozza MTP già pronto (0,77 GB, la testa di bozza di serie, non abliterata) che è uguale ai file che «Prepara» costruirebbe da un download di 5,5 GB, quindi questa pagina lo scarica anch'esso. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "IQ3_XXS",
+     "quant": "IQ3_XXS",
+     "repo": "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+     "revision": "eec4e10a2c29b440a2ae85591fa11569ce752963",
+     "files": [
+      {
+       "path": "IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_XXS-00001-of-00002.gguf",
+       "size": 47342144896,
+       "sha256": "03b11926b41a3d7f7a008882b1bc7a6330a3c9c43d3cad4598d31dc73042fdc5",
+       "role": "model"
+      },
+      {
+       "path": "IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_XXS-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907542944,
+       "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355",
+       "role": "projector"
+      },
+      {
+       "path": "strata/rt/dense.bin",
+       "size": 116099072,
+       "sha256": "c724dc0b0822ada5d2977bf5bde821605feabaa64ea2e0045b67ca656329070a",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.bin"
+       }
+      },
+      {
+       "path": "strata/rt/dense.txt",
+       "size": 1880,
+       "sha256": "8773c81ebb0986e37fe94a8a9933e87be48b1fabc6889a0106bcdab179d1c2ac",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.txt"
+       }
+      },
+      {
+       "path": "strata/rt/draft_vocab.bin",
+       "size": 425196,
+       "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/draft_vocab.bin"
+       }
+      },
+      {
+       "path": "strata/rt/experts.bin",
+       "size": 707788800,
+       "sha256": "09398406be61f1f54c93861f449e48b8df0bfccbc9ec9b2b7636775a6ea9244f",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/experts.bin"
+       }
+      }
+     ],
+     "model_bytes": 76142283328,
+     "total_bytes": 77874141220,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": 39.97,
+     "bits_per_weight": 2.842,
+     "ram": {
+      "gb": 60,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger",
+       "it": "docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande"
+      }
+     },
+     "tip": {
+      "en": "IQ3_XXS: Uncensored original; 2.84 bits per weight on the experts; its base IQ3_XXS scores 84.46% vs Q8_0 (not measured here).",
+      "it": "IQ3_XXS: Originale senza censure; 2,84 bit per peso negli esperti; il IQ3_XXS di base fa 84,46% vs Q8_0 (qui non misurato)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.84 bits per weight (gate and up: IQ3_S, IQ2_XS and IQ2_S; down: Q2_0 and IQ4_NL). The attention uses Q6_K, Q8_0 and IQ4_XS, the output head Q5_K and the token embedding IQ3_S; the whole file averages 3.44 bits per weight. This build is not measured; the file it is made from (ISTA's IQ3_XXS) picks the same top token as Q8_0 in 84.46% of positions on the repository's own test (docs/QUANTS.md). RAM: about 60 GB (docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger). It ships a ready MTP draft runtime (0.77 GB, the stock draft head, not abliterated) that is the same files Prepare would build from a 5.5 GB download, so this page downloads it too. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,84 bit per peso (gate e up: IQ3_S, IQ2_XS e IQ2_S; down: Q2_0 e IQ4_NL). L'attenzione usa Q6_K, Q8_0 e IQ4_XS, la testa di uscita Q5_K e l'embedding dei token IQ3_S; l'intero file ha in media 3,44 bit per peso. Questa versione non è misurata; il file da cui deriva (IQ3_XXS di ISTA) sceglie lo stesso token più probabile di Q8_0 nel 84,46% delle posizioni nel test del repository (docs/QUANTS.md). RAM: circa 60 GB (docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande). Include un runtime di bozza MTP già pronto (0,77 GB, la testa di bozza di serie, non abliterata) che è uguale ai file che «Prepara» costruirebbe da un download di 5,5 GB, quindi questa pagina lo scarica anch'esso. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "IQ3_S",
+     "quant": "IQ3_S",
+     "repo": "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+     "revision": "eec4e10a2c29b440a2ae85591fa11569ce752963",
+     "files": [
+      {
+       "path": "IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf",
+       "size": 55063448064,
+       "sha256": "40f369eca301ec6ea318dbb671b3132c26a2f0b89aa5458a7051b33215ee296c",
+       "role": "model"
+      },
+      {
+       "path": "IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00002-of-00002.gguf",
+       "size": 28800138432,
+       "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907542944,
+       "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355",
+       "role": "projector"
+      },
+      {
+       "path": "strata/rt/dense.bin",
+       "size": 116099072,
+       "sha256": "c724dc0b0822ada5d2977bf5bde821605feabaa64ea2e0045b67ca656329070a",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.bin"
+       }
+      },
+      {
+       "path": "strata/rt/dense.txt",
+       "size": 1880,
+       "sha256": "8773c81ebb0986e37fe94a8a9933e87be48b1fabc6889a0106bcdab179d1c2ac",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.txt"
+       }
+      },
+      {
+       "path": "strata/rt/draft_vocab.bin",
+       "size": 425196,
+       "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/draft_vocab.bin"
+       }
+      },
+      {
+       "path": "strata/rt/experts.bin",
+       "size": 707788800,
+       "sha256": "09398406be61f1f54c93861f449e48b8df0bfccbc9ec9b2b7636775a6ea9244f",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/experts.bin"
+       }
+      }
+     ],
+     "model_bytes": 83863586496,
+     "total_bytes": 85595444388,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": 46.84,
+     "bits_per_weight": 3.331,
+     "ram": {
+      "gb": 62,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger",
+       "it": "docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande"
+      }
+     },
+     "tip": {
+      "en": "IQ3_S: Uncensored original; 3.33 bits per weight on the experts; its base IQ3_S scores 87.69% vs Q8_0 (not measured here).",
+      "it": "IQ3_S: Originale senza censure; 3,33 bit per peso negli esperti; il IQ3_S di base fa 87,69% vs Q8_0 (qui non misurato)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 3.33 bits per weight (gate and up: IQ2_S, IQ3_XXS and IQ3_S; down: IQ4_NL and Q2_0). The attention uses Q6_K, Q8_0 and Q5_K, the output head Q6_K and the token embedding IQ4_XS; the whole file averages 3.79 bits per weight. This build is not measured; the file it is made from (ISTA's IQ3_S) picks the same top token as Q8_0 in 87.69% of positions on the repository's own test (docs/QUANTS.md). RAM: about 62 GB (docs/MODELS.md: the same size of the original; this build is a few hundred MB bigger). It ships a ready MTP draft runtime (0.77 GB, the stock draft head, not abliterated) that is the same files Prepare would build from a 5.5 GB download, so this page downloads it too. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 3,33 bit per peso (gate e up: IQ2_S, IQ3_XXS e IQ3_S; down: IQ4_NL e Q2_0). L'attenzione usa Q6_K, Q8_0 e Q5_K, la testa di uscita Q6_K e l'embedding dei token IQ4_XS; l'intero file ha in media 3,79 bit per peso. Questa versione non è misurata; il file da cui deriva (IQ3_S di ISTA) sceglie lo stesso token più probabile di Q8_0 nel 87,69% delle posizioni nel test del repository (docs/QUANTS.md). RAM: circa 62 GB (docs/MODELS.md: la stessa misura dell'originale; questa versione è qualche centinaio di MB più grande). Include un runtime di bozza MTP già pronto (0,77 GB, la testa di bozza di serie, non abliterata) che è uguale ai file che «Prepara» costruirebbe da un download di 5,5 GB, quindi questa pagina lo scarica anch'esso. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    }
+   ]
+  },
+  {
+   "id": "sc117-swift-abliterated",
+   "arch": "qwen4exp",
+   "kind": "uncensored",
+   "title": {
+    "en": "Swift 1.5 abliterated (SC117)",
+    "it": "Swift 1.5 abliterato (SC117)"
+   },
+   "by": "SC117",
+   "repo": "SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+   "url": "https://huggingface.co/SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "Swift Open License 1.0",
+     "url": "https://huggingface.co/SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "Swift 1.5 (short thinking) with its refusals removed by swapping 144 tensors; GSQ-RCO sizes.",
+    "it": "Swift 1.5 (ragiona corto) senza i rifiuti, sostituendo 144 tensori; misure GSQ-RCO."
+   },
+   "about": {
+    "en": "The same 144-tensor abliteration applied to UkisAI's Swift 1.5 GSQ-RCO files (Swift thinks much shorter than the original; see Swift 1.5). Measured by its authors on the Strata engine, paired runs: IQ2_XS decode 129.3 -> 126.4 tokens/s, MTP draft acceptance 66.8% -> 62.5%; mean thinking tokens over 3 tasks x 5 seeds 847 for the original, 471 for Swift and 552 for this build, with 15/15 code tasks passing in all three. Not measured: any refusal rate. The Swift Q2_0 is not offered (setup does not offer the Swift Q2_0 either). Licence: the repository declares the Swift Open License 1.0; the base model's Qwen licence is shown separately.",
+    "it": "La stessa abliterazione di 144 tensori applicata ai file GSQ-RCO di Swift 1.5 di UkisAI (Swift ragiona molto più corto dell'originale; vedi Swift 1.5). Misurato dagli autori sul motore Strata, prove in coppia: decodifica IQ2_XS 129,3 -> 126,4 token/s, accettazione della bozza MTP 66,8% -> 62,5%; token di ragionamento medi su 3 compiti x 5 semi 847 per l'originale, 471 per Swift e 552 per questa versione, con 15/15 compiti di codice superati in tutte e tre. Non è misurato: alcun tasso di rifiuto. Il Q2_0 di Swift non è offerto (nemmeno il setup lo offre). Licenza: il repository dichiara la Swift Open License 1.0; la licenza Qwen del modello di base è mostrata a parte."
+   },
+   "variants": [
+    {
+     "id": "IQ2_XS",
+     "quant": "IQ2_XS",
+     "repo": "SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+     "revision": "2b89cf3f7f2d9cb84275439e2c0cda83db15d32f",
+     "files": [
+      {
+       "path": "IQ2_XS/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ2_XS-00001-of-00002.gguf",
+       "size": 39791412224,
+       "sha256": "ea68dd601c4911415b4461f53accecd99d6d38aa06cb0b6722e8f7fb6556d9da",
+       "role": "model"
+      },
+      {
+       "path": "IQ2_XS/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ2_XS-00002-of-00002.gguf",
+       "size": 28359413504,
+       "sha256": "bdec0a9242f2a266ff517280ea6a5934e4a246f0ed8eb7a462c07434ffea161b",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907542944,
+       "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355",
+       "role": "projector"
+      },
+      {
+       "path": "strata/rt/dense.bin",
+       "size": 116099072,
+       "sha256": "c724dc0b0822ada5d2977bf5bde821605feabaa64ea2e0045b67ca656329070a",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.bin"
+       }
+      },
+      {
+       "path": "strata/rt/dense.txt",
+       "size": 1880,
+       "sha256": "8773c81ebb0986e37fe94a8a9933e87be48b1fabc6889a0106bcdab179d1c2ac",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.txt"
+       }
+      },
+      {
+       "path": "strata/rt/draft_vocab.bin",
+       "size": 425196,
+       "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/draft_vocab.bin"
+       }
+      },
+      {
+       "path": "strata/rt/experts.bin",
+       "size": 707788800,
+       "sha256": "09398406be61f1f54c93861f449e48b8df0bfccbc9ec9b2b7636775a6ea9244f",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/experts.bin"
+       }
+      }
+     ],
+     "model_bytes": 68150825728,
+     "total_bytes": 69882683620,
+     "needs_compat_bf16": true,
+     "compat_tensors": 96,
+     "tested": "header",
+     "experts_gib": 33.02,
+     "bits_per_weight": 2.348,
+     "ram": {
+      "gb": 48,
+      "min_gb": 32,
+      "min_vram_gb": 24,
+      "source": {
+       "en": "docs/MODELS.md: about the RAM of the same size of the original",
+       "it": "docs/MODELS.md: circa la RAM della stessa misura dell'originale"
+      }
+     },
+     "tip": {
+      "en": "IQ2_XS: Uncensored Swift; 2.35 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ2_XS: Swift senza censure; 2,35 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.35 bits per weight (gate and up: IQ2_S, IQ2_XXS and IQ1_M; down: Q2_0). The attention uses IQ4_XS, Q6_K and IQ3_S, the output head IQ4_XS and the token embedding IQ4_XS; the whole file averages 3.08 bits per weight. How close it is to the full model is not measured. RAM: about 48 GB (docs/MODELS.md: about the RAM of the same size of the original). It is documented to run on 32 GB with a 24 GB graphics card, slower, reading experts from the SSD. Prepare rounds 96 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). It ships a ready MTP draft runtime (0.77 GB, the stock draft head) that is the same files Prepare would build from a 5.5 GB download, so this page downloads it too. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,35 bit per peso (gate e up: IQ2_S, IQ2_XXS e IQ1_M; down: Q2_0). L'attenzione usa IQ4_XS, Q6_K e IQ3_S, la testa di uscita IQ4_XS e l'embedding dei token IQ4_XS; l'intero file ha in media 3,08 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 48 GB (docs/MODELS.md: circa la RAM della stessa misura dell'originale). È documentato che parte con 32 GB con una scheda grafica da 24 GB, più lento, leggendo gli esperti dall'SSD. «Prepara» arrotonda a BF16 96 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Include un runtime di bozza MTP già pronto (0,77 GB, la testa di bozza di serie) uguale ai file che «Prepara» costruirebbe da un download di 5,5 GB, quindi questa pagina lo scarica anch'esso. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "IQ3_XXS",
+     "quant": "IQ3_XXS",
+     "repo": "SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+     "revision": "2b89cf3f7f2d9cb84275439e2c0cda83db15d32f",
+     "files": [
+      {
+       "path": "IQ3_XXS/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_XXS-00001-of-00002.gguf",
+       "size": 39771812960,
+       "sha256": "83f75959e296a6380c98d5b6e906a0cde175077ffac2419fd56e7e15969d55dd",
+       "role": "model"
+      },
+      {
+       "path": "IQ3_XXS/Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_XXS-00002-of-00002.gguf",
+       "size": 36056143040,
+       "sha256": "aa59f45eaa3c02069016903862a5f8d73adfdb7ca97f9cab25f7494e9ac4b1a3",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907542944,
+       "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355",
+       "role": "projector"
+      },
+      {
+       "path": "strata/rt/dense.bin",
+       "size": 116099072,
+       "sha256": "c724dc0b0822ada5d2977bf5bde821605feabaa64ea2e0045b67ca656329070a",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.bin"
+       }
+      },
+      {
+       "path": "strata/rt/dense.txt",
+       "size": 1880,
+       "sha256": "8773c81ebb0986e37fe94a8a9933e87be48b1fabc6889a0106bcdab179d1c2ac",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.txt"
+       }
+      },
+      {
+       "path": "strata/rt/draft_vocab.bin",
+       "size": 425196,
+       "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/draft_vocab.bin"
+       }
+      },
+      {
+       "path": "strata/rt/experts.bin",
+       "size": 707788800,
+       "sha256": "09398406be61f1f54c93861f449e48b8df0bfccbc9ec9b2b7636775a6ea9244f",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/experts.bin"
+       }
+      }
+     ],
+     "model_bytes": 75827956000,
+     "total_bytes": 77559813892,
+     "needs_compat_bf16": true,
+     "compat_tensors": 96,
+     "tested": "header",
+     "experts_gib": 39.97,
+     "bits_per_weight": 2.842,
+     "ram": {
+      "gb": 60,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: about the RAM of the same size of the original",
+       "it": "docs/MODELS.md: circa la RAM della stessa misura dell'originale"
+      }
+     },
+     "tip": {
+      "en": "IQ3_XXS: Uncensored Swift; 2.84 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ3_XXS: Swift senza censure; 2,84 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 2.84 bits per weight (gate and up: IQ3_S, IQ2_XS and IQ2_S; down: Q2_0 and IQ4_NL). The attention uses IQ4_XS, Q6_K and Q4_K, the output head Q5_K and the token embedding IQ3_S; the whole file averages 3.43 bits per weight. How close it is to the full model is not measured. RAM: about 60 GB (docs/MODELS.md: about the RAM of the same size of the original). Prepare rounds 96 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). It ships a ready MTP draft runtime (0.77 GB, the stock draft head) that is the same files Prepare would build from a 5.5 GB download, so this page downloads it too. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 2,84 bit per peso (gate e up: IQ3_S, IQ2_XS e IQ2_S; down: Q2_0 e IQ4_NL). L'attenzione usa IQ4_XS, Q6_K e Q4_K, la testa di uscita Q5_K e l'embedding dei token IQ3_S; l'intero file ha in media 3,43 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 60 GB (docs/MODELS.md: circa la RAM della stessa misura dell'originale). «Prepara» arrotonda a BF16 96 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Include un runtime di bozza MTP già pronto (0,77 GB, la testa di bozza di serie) uguale ai file che «Prepara» costruirebbe da un download di 5,5 GB, quindi questa pagina lo scarica anch'esso. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "IQ3_S",
+     "quant": "IQ3_S",
+     "repo": "SC117/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF",
+     "revision": "2b89cf3f7f2d9cb84275439e2c0cda83db15d32f",
+     "files": [
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf",
+       "size": 44849330016,
+       "sha256": "638fbd42a01c7b39a9b7b21c5c8dc5eb1876222d8bd268d471304b647fcd6f94",
+       "role": "model"
+      },
+      {
+       "path": "Swift-Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00002-of-00002.gguf",
+       "size": 38699929024,
+       "sha256": "091a4f6a53697a12a2ea1e5e1d61414410d50c0d44e971304602bba6873fd23d",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-BF16.gguf",
+       "size": 907542944,
+       "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355",
+       "role": "projector"
+      },
+      {
+       "path": "strata/rt/dense.bin",
+       "size": 116099072,
+       "sha256": "c724dc0b0822ada5d2977bf5bde821605feabaa64ea2e0045b67ca656329070a",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.bin"
+       }
+      },
+      {
+       "path": "strata/rt/dense.txt",
+       "size": 1880,
+       "sha256": "8773c81ebb0986e37fe94a8a9933e87be48b1fabc6889a0106bcdab179d1c2ac",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/dense.txt"
+       }
+      },
+      {
+       "path": "strata/rt/draft_vocab.bin",
+       "size": 425196,
+       "sha256": "b1e1d3a7a9e4bf862dcd5923ce661fb59bbd07907e594df5cf86a62ac235cb91",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/draft_vocab.bin"
+       }
+      },
+      {
+       "path": "strata/rt/experts.bin",
+       "size": 707788800,
+       "sha256": "09398406be61f1f54c93861f449e48b8df0bfccbc9ec9b2b7636775a6ea9244f",
+       "role": "runtime",
+       "dest": {
+        "base": "engine",
+        "path": "mtp/rt/experts.bin"
+       }
+      }
+     ],
+     "model_bytes": 83549259040,
+     "total_bytes": 85281116932,
+     "needs_compat_bf16": true,
+     "compat_tensors": 96,
+     "tested": "header",
+     "experts_gib": 46.84,
+     "bits_per_weight": 3.331,
+     "ram": {
+      "gb": 62,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: about the RAM of the same size of the original",
+       "it": "docs/MODELS.md: circa la RAM della stessa misura dell'originale"
+      }
+     },
+     "tip": {
+      "en": "IQ3_S: Uncensored Swift; 3.33 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ3_S: Swift senza censure; 3,33 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 3.33 bits per weight (gate and up: IQ2_S, IQ3_XXS and IQ3_S; down: IQ4_NL and Q2_0). The attention uses Q6_K, IQ4_XS and Q5_K, the output head Q6_K and the token embedding IQ4_XS; the whole file averages 3.78 bits per weight. How close it is to the full model is not measured. RAM: about 62 GB (docs/MODELS.md: about the RAM of the same size of the original). Prepare rounds 96 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). It ships a ready MTP draft runtime (0.77 GB, the stock draft head) that is the same files Prepare would build from a 5.5 GB download, so this page downloads it too. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 3,33 bit per peso (gate e up: IQ2_S, IQ3_XXS e IQ3_S; down: IQ4_NL e Q2_0). L'attenzione usa Q6_K, IQ4_XS e Q5_K, la testa di uscita Q6_K e l'embedding dei token IQ4_XS; l'intero file ha in media 3,78 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 62 GB (docs/MODELS.md: circa la RAM della stessa misura dell'originale). «Prepara» arrotonda a BF16 96 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Include un runtime di bozza MTP già pronto (0,77 GB, la testa di bozza di serie) uguale ai file che «Prepara» costruirebbe da un download di 5,5 GB, quindi questa pagina lo scarica anch'esso. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    }
+   ]
+  },
+  {
+   "id": "orca-uncensored",
+   "arch": "qwen4exp",
+   "kind": "uncensored",
+   "title": {
+    "en": "Qwen3.8-Flash-Next Uncensored (OrcaRouter)",
+    "it": "Qwen3.8-Flash-Next Uncensored (OrcaRouter)"
+   },
+   "by": "OrcaRouter",
+   "repo": "orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF",
+   "url": "https://huggingface.co/orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF"
+    },
+    "base": {
+     "label": "Qwen Community License 1.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next"
+    }
+   },
+   "gated": true,
+   "gated_kind": "auto",
+   "tip": {
+    "en": "Weights abliterated, then llama.cpp quantisation (not GSQ-RCO): bigger than GSQ-RCO files of the same bits.",
+    "it": "Pesi abliterati, poi quantizzazione llama.cpp (non GSQ-RCO): più grandi dei file GSQ-RCO con gli stessi bit."
+   },
+   "about": {
+    "en": "OrcaRouter's uncensored Flash-Next. Method: weight abliteration (the refusal direction is orthogonalised out of the residual stream), then llama.cpp quantisation (K-quants and imatrix I-quants), not GSQ-RCO, so the files are bigger than GSQ-RCO files of the same bits (IQ3_XXS is 85.2 GB against 75.8 GB). Its authors report, on the BF16-derived build served with vLLM, refusals on harmful prompts falling from 64-100% to about 0-3.3%, and capability within 2 points on MMLU-Pro, GSM8K and CMMLU-style checks (no prompt count or table is given). Not measured: any quality number for the GGUF quants, KL or perplexity, and no Strata run in its README; this project's docs/ORCA.md validated IQ3_XXS only with smoke tests. The repository is gated: accept its terms on its page while signed in, and give Strata your Hugging Face token (the HF_TOKEN setting) so it can download.",
+    "it": "Il Flash-Next senza censure di OrcaRouter. Metodo: abliterazione dei pesi (la direzione di rifiuto è ortogonalizzata fuori dal flusso residuo), poi quantizzazione llama.cpp (K-quant e I-quant con imatrix), non GSQ-RCO, quindi i file sono più grandi di quelli GSQ-RCO con gli stessi bit (IQ3_XXS è 85,2 GB contro 75,8 GB). I suoi autori riportano, sulla versione derivata dal BF16 servita con vLLM, rifiuti sui prompt dannosi che scendono dal 64-100% a circa 0-3,3%, e capacità entro 2 punti su controlli tipo MMLU-Pro, GSM8K e CMMLU (non sono dati né il numero di prompt né una tabella). Non è misurato: alcun numero di qualità per i GGUF quantizzati, KL o perplessità, e nel suo README non c'è una prova su Strata; docs/ORCA.md di questo progetto ha validato IQ3_XXS solo con prove di fumo. Il repository è ad accesso controllato: accetta i suoi termini sulla sua pagina dopo aver fatto l'accesso, e dai a Strata il tuo token Hugging Face (l'impostazione HF_TOKEN) perché possa scaricare."
+   },
+   "variants": [
+    {
+     "id": "IQ3_XXS",
+     "quant": "IQ3_XXS",
+     "repo": "orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF",
+     "revision": "d27c0a15447dd92ae7c90919352c6810496945b1",
+     "files": [
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-IQ3_XXS-00001-of-00002.gguf",
+       "size": 44637691008,
+       "sha256": "aaf57046943c6638480e8984835ce5ec29c486180ff71169d3c22c6929851b7b",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-IQ3_XXS-00002-of-00002.gguf",
+       "size": 40564977024,
+       "sha256": "a19cf9bbe87bce45f312ef11401c88b675f3784c927d02fa2272822229e6a224",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-Uncensored-F16.gguf",
+       "size": 907543296,
+       "sha256": "f0f352a97a62a057f3aecdb597cac664762cea2ca23f7b16ec92eee28c5572d9",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 85202668032,
+     "total_bytes": 86110211328,
+     "needs_compat_bf16": true,
+     "compat_tensors": 459,
+     "tested": "run",
+     "experts_gib": 49.8,
+     "bits_per_weight": 3.542,
+     "ram": {
+      "gb": 60,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: the experts plus about 10 GB; docs/ORCA.md gives 49.8 GiB of experts for IQ3_XXS",
+       "it": "docs/MODELS.md: gli esperti più circa 10 GB; docs/ORCA.md indica 49,8 GiB di esperti per IQ3_XXS"
+      }
+     },
+     "tip": {
+      "en": "IQ3_XXS: Uncensored; 3.54 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ3_XXS: Senza censure; 3,54 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 3.54 bits per weight (gate and up: IQ3_XXS; down: IQ4_NL). The attention uses IQ2_S, IQ3_S and Q4_K, the output head Q5_K and the token embedding IQ3_S; the whole file averages 3.85 bits per weight. How close it is to the full model is not measured. RAM: about 60 GB (docs/MODELS.md: the experts plus about 10 GB; docs/ORCA.md gives 49.8 GiB of experts for IQ3_XXS). Prepare rounds 459 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). Compatibility: run on a GPU by this project (docs/ORCA.md: smoke tests on an RTX 5090, not a quality benchmark).",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 3,54 bit per peso (gate e up: IQ3_XXS; down: IQ4_NL). L'attenzione usa IQ2_S, IQ3_S e Q4_K, la testa di uscita Q5_K e l'embedding dei token IQ3_S; l'intero file ha in media 3,85 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 60 GB (docs/MODELS.md: gli esperti più circa 10 GB; docs/ORCA.md indica 49,8 GiB di esperti per IQ3_XXS). «Prepara» arrotonda a BF16 459 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Compatibilità: provato su una GPU da questo progetto (docs/ORCA.md: prove di fumo su una RTX 5090, non un benchmark di qualità)."
+     }
+    },
+    {
+     "id": "IQ4_XS",
+     "quant": "IQ4_XS",
+     "repo": "orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF",
+     "revision": "d27c0a15447dd92ae7c90919352c6810496945b1",
+     "files": [
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-IQ4_XS-00001-of-00003.gguf",
+       "size": 44766155936,
+       "sha256": "28a99b125cb905fc3bdc06baf6266a56b0cbd1b27e833b9142acc2017b673704",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-IQ4_XS-00002-of-00003.gguf",
+       "size": 44735995008,
+       "sha256": "2a309e0b112fde96ba3bcba5a6b58cc05e5df7bb7fad5a990eaa51df335b0e43",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-IQ4_XS-00003-of-00003.gguf",
+       "size": 7971004256,
+       "sha256": "ebc43c58e2eaeba1d5bdf62c8cb1f0eac198c4dc01941f771921edeebf574bc3",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-Uncensored-F16.gguf",
+       "size": 907543296,
+       "sha256": "f0f352a97a62a057f3aecdb597cac664762cea2ca23f7b16ec92eee28c5572d9",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 97473155200,
+     "total_bytes": 98380698496,
+     "needs_compat_bf16": true,
+     "compat_tensors": 459,
+     "tested": "header",
+     "experts_gib": 60.94,
+     "bits_per_weight": 4.333,
+     "ram": {
+      "gb": 71,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: the experts plus about 10 GB; docs/ORCA.md gives 49.8 GiB of experts for IQ3_XXS",
+       "it": "docs/MODELS.md: gli esperti più circa 10 GB; docs/ORCA.md indica 49,8 GiB di esperti per IQ3_XXS"
+      }
+     },
+     "tip": {
+      "en": "IQ4_XS: Uncensored; 4.33 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "IQ4_XS: Senza censure; 4,33 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 4.33 bits per weight (gate and up: IQ4_XS; down: IQ4_NL). The attention uses IQ4_XS and Q5_K, the output head Q6_K and the token embedding IQ4_XS; the whole file averages 4.41 bits per weight. How close it is to the full model is not measured. RAM: about 71 GB (docs/MODELS.md: the experts plus about 10 GB; docs/ORCA.md gives 49.8 GiB of experts for IQ3_XXS). Prepare rounds 459 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 4,33 bit per peso (gate e up: IQ4_XS; down: IQ4_NL). L'attenzione usa IQ4_XS e Q5_K, la testa di uscita Q6_K e l'embedding dei token IQ4_XS; l'intero file ha in media 4,41 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 71 GB (docs/MODELS.md: gli esperti più circa 10 GB; docs/ORCA.md indica 49,8 GiB di esperti per IQ3_XXS). «Prepara» arrotonda a BF16 459 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "Q4_K_M",
+     "quant": "Q4_K_M",
+     "repo": "orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF",
+     "revision": "d27c0a15447dd92ae7c90919352c6810496945b1",
+     "files": [
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-Q4_K_M-00001-of-00003.gguf",
+       "size": 44598509600,
+       "sha256": "fa6b8ea03042a47575c039b84af57e0169e0f1ceab539ab9edba08937bb237ef",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-Q4_K_M-00002-of-00003.gguf",
+       "size": 44693535520,
+       "sha256": "6fb88b39f4b6e15d8acac6172faf65fcc2503703375440eb71d557161ed20df8",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.8-Flash-Next-Uncensored-Q4_K_M-00003-of-00003.gguf",
+       "size": 29858677824,
+       "sha256": "f2fc849eb4c14ac58253cc326f057b2f606f394004c1172e6c61c56dd0b0a075",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-Flash-Next-Uncensored-F16.gguf",
+       "size": 907543296,
+       "sha256": "f0f352a97a62a057f3aecdb597cac664762cea2ca23f7b16ec92eee28c5572d9",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 119150722944,
+     "total_bytes": 120058266240,
+     "needs_compat_bf16": true,
+     "compat_tensors": 460,
+     "tested": "header",
+     "experts_gib": 75.0,
+     "bits_per_weight": 5.333,
+     "ram": {
+      "gb": 85,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/MODELS.md: the experts plus about 10 GB; docs/ORCA.md gives 49.8 GiB of experts for IQ3_XXS",
+       "it": "docs/MODELS.md: gli esperti più circa 10 GB; docs/ORCA.md indica 49,8 GiB di esperti per IQ3_XXS"
+      }
+     },
+     "tip": {
+      "en": "Q4_K_M: Uncensored; 5.33 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "Q4_K_M: Senza censure; 5,33 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 5.33 bits per weight (gate and up: Q4_K; down: Q8_0 and Q5_0). The attention uses Q4_K and Q6_K, the output head Q6_K and the token embedding Q4_K; the whole file averages 5.39 bits per weight. How close it is to the full model is not measured. RAM: about 85 GB (docs/MODELS.md: the experts plus about 10 GB; docs/ORCA.md gives 49.8 GiB of experts for IQ3_XXS). Prepare rounds 460 small projections that this file stores quantised to BF16 (--compat-bf16, docs/ORCA.md). Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 5,33 bit per peso (gate e up: Q4_K; down: Q8_0 e Q5_0). L'attenzione usa Q4_K e Q6_K, la testa di uscita Q6_K e l'embedding dei token Q4_K; l'intero file ha in media 5,39 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 85 GB (docs/MODELS.md: gli esperti più circa 10 GB; docs/ORCA.md indica 49,8 GiB di esperti per IQ3_XXS). «Prepara» arrotonda a BF16 460 piccole proiezioni che questo file memorizza quantizzate (--compat-bf16, docs/ORCA.md). Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    }
+   ]
+  },
+  {
+   "id": "qwen38-distill",
+   "arch": "qwen35moe",
+   "kind": "distill",
+   "title": {
+    "en": "Qwen3.8-35B-A3B Distill (empero-ai)",
+    "it": "Qwen3.8-35B-A3B Distill (empero-ai)"
+   },
+   "by": "empero-ai",
+   "repo": "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF",
+   "url": "https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF"
+    },
+    "base": {
+     "label": "Apache-2.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "A community distill of Qwen3.6-35B-A3B (not an official Qwen3.8); only the 8-bit file runs on this engine.",
+    "it": "Un distillato della comunità di Qwen3.6-35B-A3B (non un Qwen3.8 ufficiale); su questo motore va solo il file a 8 bit."
+   },
+   "about": {
+    "en": "Not an official Qwen3.8 model: empero-ai's community distillation of Qwen3.6-35B-A3B, trained (off-policy SFT) on curated traces of the teachers 'Qwen3.8 2.4T A95B' and Qwen3.8 Flash Next. Attention and the experts were updated; the vision tower is inherited unchanged and its behaviour was not evaluated. Authors' numbers (lm-evaluation-harness, bf16): MMLU 0.838 -> 0.834, ARC-Challenge 0.548 -> 0.591, ARC-Easy 0.717 -> 0.766. The README warns that it writes noticeably shorter outputs than the base (it was trained on 8,192-token examples), that greedy decoding on long generations can fall into repetition loops, and that a v2 is in training. Not measured: any coding, maths or tool-use benchmark, and any quality number for the GGUF. Only the Q8_0 file is offered: the engine refuses the smaller ones (they store ssm_alpha and ssm_beta quantised). Its MTP block is the base model's (three sampled tensors are identical), so the draft acceptance is unknown.",
+    "it": "Non è un modello Qwen3.8 ufficiale: la distillazione della comunità di empero-ai di Qwen3.6-35B-A3B, addestrata (SFT off-policy) su tracce curate dei maestri 'Qwen3.8 2.4T A95B' e Qwen3.8 Flash Next. Sono stati aggiornati l'attenzione e gli esperti; la parte visiva è ereditata invariata e il suo comportamento non è stato valutato. Numeri degli autori (lm-evaluation-harness, bf16): MMLU 0,838 -> 0,834, ARC-Challenge 0,548 -> 0,591, ARC-Easy 0,717 -> 0,766. Il README avverte che scrive risposte sensibilmente più corte del modello di base (è stato addestrato su esempi da 8.192 token), che la decodifica greedy sulle generazioni lunghe può cadere in cicli di ripetizione, e che una v2 è in addestramento. Non è misurato: alcun benchmark di codice, matematica o uso di strumenti, né un numero di qualità per il GGUF. È offerto solo il file Q8_0: il motore rifiuta quelli più piccoli (memorizzano ssm_alpha e ssm_beta quantizzati). Il suo blocco MTP è quello del modello di base (tre tensori campionati sono identici), quindi l'accettazione della bozza è sconosciuta."
+   },
+   "variants": [
+    {
+     "id": "Q8_0",
+     "quant": "Q8_0",
+     "repo": "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF",
+     "revision": "b1f9d1dcc3de8aa867669b0ab919384aeeb9b8d5",
+     "files": [
+      {
+       "path": "Qwen3.8-35B-A3B-Q8_0.gguf",
+       "size": 37802149536,
+       "sha256": "7d986d310e686a91cb514cdd819719b4f80ace899c9aaad7bfccfdf4670a9bb3",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-Qwen3.8-35B-A3B-F16.gguf",
+       "size": 899283520,
+       "sha256": "4381cb5110074396c2c7b39221fffae0c31886aa95b674de8e103d97edf58b94",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 37802149536,
+     "total_bytes": 38701433056,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 8.5,
+     "ram": {
+      "gb": 52,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/QWEN36.md: the same size and quantisation as Unsloth's Qwen3.6 Q8_0",
+       "it": "docs/QWEN36.md: stessa misura e quantizzazione del Q8_0 Qwen3.6 di Unsloth"
+      }
+     },
+     "tip": {
+      "en": "Q8_0: A community distill of Qwen3.6; 8.50 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "Q8_0: Distillato della comunità di Qwen3.6; 8,50 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 8.50 bits per weight (gate and up: Q8_0; down: Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 8.52 bits per weight. How close it is to the full model is not measured. RAM: about 52 GB (docs/QWEN36.md: the same size and quantisation as Unsloth's Qwen3.6 Q8_0). Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 8,50 bit per peso (gate e up: Q8_0; down: Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 8,52 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 52 GB (docs/QWEN36.md: stessa misura e quantizzazione del Q8_0 Qwen3.6 di Unsloth). Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    }
+   ]
+  },
+  {
+   "id": "heretic-qwen36",
+   "arch": "qwen35moe",
+   "kind": "uncensored",
+   "title": {
+    "en": "Qwen3.6-35B-A3B uncensored (Heretic)",
+    "it": "Qwen3.6-35B-A3B senza censure (Heretic)"
+   },
+   "by": "llmfan46",
+   "repo": "llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF",
+   "url": "https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF"
+    },
+    "base": {
+     "label": "Apache-2.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "Qwen3.6-35B-A3B with refusals removed (Heretic ablation), MTP layer kept; 10/100 refusals vs 83/100 by its authors.",
+    "it": "Qwen3.6-35B-A3B senza i rifiuti (ablazione Heretic), livello MTP mantenuto; 10/100 rifiuti contro 83/100 per i suoi autori."
+   },
+   "about": {
+    "en": "Heretic v1.3.0 directional ablation (MPOA) of Qwen3.6-35B-A3B on the attention output and MLP down projections, with the model's own MTP layer kept. Its authors report 10/100 refusals against 83/100 for the original and a KL divergence of 0.0015 to it, measured by Heretic on the BF16 model with a prompt set the README does not give. Not measured: any number for the quantised files offered here. Q4_K_M and the smaller sizes are not offered: the engine refuses them. Same engine path, same run config and same RAM as Unsloth's Qwen3.6 files of the same size where the docs measure them (Q8_0).",
+    "it": "Ablazione direzionale Heretic v1.3.0 (MPOA) di Qwen3.6-35B-A3B sulle proiezioni di uscita dell'attenzione e di discesa dell'MLP, con il livello MTP del modello mantenuto. I suoi autori riportano 10/100 rifiuti contro 83/100 dell'originale e una divergenza KL di 0,0015 da esso, misurata da Heretic sul modello BF16 con un insieme di prompt che il README non indica. Non è misurato: alcun numero per i file quantizzati offerti qui. Q4_K_M e le misure più piccole non sono offerte: il motore le rifiuta. Stesso percorso del motore, stessa configurazione di avvio e stessa RAM dei file Qwen3.6 di Unsloth della stessa misura dove la documentazione la misura (Q8_0)."
+   },
+   "variants": [
+    {
+     "id": "Q5_K_M",
+     "quant": "Q5_K_M",
+     "repo": "llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF",
+     "revision": "fa96dc904fe4dafb415ca707afab30aee2d2e703",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-Q5_K_M.gguf",
+       "size": 25382433952,
+       "sha256": "b1da95143b8a5b954d87780f33289ef3551eb9c7127e76f9122696c9ec97d193",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-mmproj-BF16.gguf",
+       "size": 902822112,
+       "sha256": "d6050bb82a0187e1b0655f1c5daef60c9479273fbd7402ff25d3137df2e071ce",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 25382433952,
+     "total_bytes": 26285256064,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 5.681,
+     "ram": {
+      "gb": null,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "",
+       "it": ""
+      }
+     },
+     "tip": {
+      "en": "Q5_K_M: Uncensored Qwen3.6 (Heretic); 5.68 bits per weight on the experts; 10/100 refusals vs 83/100 (authors, BF16).",
+      "it": "Q5_K_M: Qwen3.6 senza censure (Heretic); 5,68 bit per peso negli esperti; 10/100 rifiuti contro 83/100 (autori, BF16)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 5.68 bits per weight (gate and up: Q5_K; down: Q6_K and Q5_K). The attention uses Q5_K and Q6_K, the output head Q6_K and the token embedding Q5_K; the whole file averages 5.72 bits per weight. Its authors report 10/100 refusals against 83/100 for the original and a KL of 0.0015 to it, measured on the BF16 model; nothing is measured for this quantised file. RAM: not measured for this size. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 5,68 bit per peso (gate e up: Q5_K; down: Q6_K e Q5_K). L'attenzione usa Q5_K e Q6_K, la testa di uscita Q6_K e l'embedding dei token Q5_K; l'intero file ha in media 5,72 bit per peso. I suoi autori riportano 10/100 rifiuti contro 83/100 dell'originale e una KL di 0,0015 da esso, misurate sul modello BF16; per questo file quantizzato non è misurato nulla. RAM: non misurata per questa misura. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "Q6_K",
+     "quant": "Q6_K",
+     "repo": "llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF",
+     "revision": "fa96dc904fe4dafb415ca707afab30aee2d2e703",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-Q6_K.gguf",
+       "size": 29270635680,
+       "sha256": "256b4705bf2d56e06b09f77bba76a3a3c4f795faae6f2465b35076a712388a50",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-mmproj-BF16.gguf",
+       "size": 902822112,
+       "sha256": "d6050bb82a0187e1b0655f1c5daef60c9479273fbd7402ff25d3137df2e071ce",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 29270635680,
+     "total_bytes": 30173457792,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 6.562,
+     "ram": {
+      "gb": null,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "",
+       "it": ""
+      }
+     },
+     "tip": {
+      "en": "Q6_K: Uncensored Qwen3.6 (Heretic); 6.56 bits per weight on the experts; 10/100 refusals vs 83/100 (authors, BF16).",
+      "it": "Q6_K: Qwen3.6 senza censure (Heretic); 6,56 bit per peso negli esperti; 10/100 rifiuti contro 83/100 (autori, BF16)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 6.56 bits per weight (gate and up: Q6_K; down: Q6_K). The attention uses Q6_K, the output head Q6_K and the token embedding Q6_K; the whole file averages 6.59 bits per weight. Its authors report 10/100 refusals against 83/100 for the original and a KL of 0.0015 to it, measured on the BF16 model; nothing is measured for this quantised file. RAM: not measured for this size. Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 6,56 bit per peso (gate e up: Q6_K; down: Q6_K). L'attenzione usa Q6_K, la testa di uscita Q6_K e l'embedding dei token Q6_K; l'intero file ha in media 6,59 bit per peso. I suoi autori riportano 10/100 rifiuti contro 83/100 dell'originale e una KL di 0,0015 da esso, misurate sul modello BF16; per questo file quantizzato non è misurato nulla. RAM: non misurata per questa misura. Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    },
+    {
+     "id": "Q8_0",
+     "quant": "Q8_0",
+     "repo": "llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF",
+     "revision": "fa96dc904fe4dafb415ca707afab30aee2d2e703",
+     "files": [
+      {
+       "path": "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-Q8_0.gguf",
+       "size": 37802153120,
+       "sha256": "1ff6bf984ddfaa13a4d15b51f6edf73ea49fda76566448559299b93de511614d",
+       "role": "model"
+      },
+      {
+       "path": "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-mmproj-BF16.gguf",
+       "size": 902822112,
+       "sha256": "d6050bb82a0187e1b0655f1c5daef60c9479273fbd7402ff25d3137df2e071ce",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 37802153120,
+     "total_bytes": 38704975232,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 8.5,
+     "ram": {
+      "gb": 52,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/QWEN36.md: the same size and quantisation as Unsloth's Qwen3.6 Q8_0",
+       "it": "docs/QWEN36.md: stessa misura e quantizzazione del Q8_0 Qwen3.6 di Unsloth"
+      }
+     },
+     "tip": {
+      "en": "Q8_0: Uncensored Qwen3.6 (Heretic); 8.50 bits per weight on the experts; 10/100 refusals vs 83/100 (authors, BF16).",
+      "it": "Q8_0: Qwen3.6 senza censure (Heretic); 8,50 bit per peso negli esperti; 10/100 rifiuti contro 83/100 (autori, BF16)."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 8.50 bits per weight (gate and up: Q8_0; down: Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 8.52 bits per weight. Its authors report 10/100 refusals against 83/100 for the original and a KL of 0.0015 to it, measured on the BF16 model; nothing is measured for this quantised file. RAM: about 52 GB (docs/QWEN36.md: the same size and quantisation as Unsloth's Qwen3.6 Q8_0). Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 8,50 bit per peso (gate e up: Q8_0; down: Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 8,52 bit per peso. I suoi autori riportano 10/100 rifiuti contro 83/100 dell'originale e una KL di 0,0015 da esso, misurate sul modello BF16; per questo file quantizzato non è misurato nulla. RAM: circa 52 GB (docs/QWEN36.md: stessa misura e quantizzazione del Q8_0 Qwen3.6 di Unsloth). Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    }
+   ]
+  },
+  {
+   "id": "huihui-qwen36",
+   "arch": "qwen35moe",
+   "kind": "uncensored",
+   "title": {
+    "en": "Qwen3.6-35B-A3B abliterated (huihui-ai)",
+    "it": "Qwen3.6-35B-A3B abliterato (huihui-ai)"
+   },
+   "by": "huihui-ai",
+   "repo": "huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF",
+   "url": "https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF",
+   "licenses": {
+    "repo": {
+     "label": "apache-2.0",
+     "url": "https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF"
+    },
+    "base": {
+     "label": "Apache-2.0",
+     "url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B"
+    }
+   },
+   "gated": false,
+   "tip": {
+    "en": "Qwen3.6-35B-A3B abliterated, MTP block too; its README gives no number of any kind. Only the 8-bit file runs.",
+    "it": "Qwen3.6-35B-A3B abliterato, anche il blocco MTP; il README non dà alcun numero. Va solo il file a 8 bit."
+   },
+   "about": {
+    "en": "huihui-ai's abliteration of Qwen3.6-35B-A3B; the MTP block (blk.40) is abliterated too. Its README calls it 'a crude, proof-of-concept implementation' and 'just a test/validation' and gives no number of any kind: no refusal rate, KL, perplexity or benchmark. Only the Q8_0 file is offered: the smaller ones store ssm_alpha and ssm_beta quantised, which the engine refuses. Strata checks every file against its published SHA-256, which this repository's README suggests switching off for other series: do not.",
+    "it": "L'abliterazione di huihui-ai di Qwen3.6-35B-A3B; anche il blocco MTP (blk.40) è abliterato. Il suo README la definisce 'un'implementazione grezza, una prova di concetto' e 'solo un test/validazione' e non dà alcun numero: né tasso di rifiuto, né KL, perplessità o benchmark. È offerto solo il file Q8_0: quelli più piccoli memorizzano ssm_alpha e ssm_beta quantizzati, che il motore rifiuta. Strata controlla ogni file contro il suo SHA-256 pubblicato, che il README di questo repository suggerisce di disattivare per altre serie: non farlo."
+   },
+   "variants": [
+    {
+     "id": "Q8_0",
+     "quant": "Q8_0",
+     "repo": "huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF",
+     "revision": "acd5abe0c5ebd064f3863ca7d4bba2d924ec6544",
+     "files": [
+      {
+       "path": "Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q8_0.gguf",
+       "size": 37801096416,
+       "sha256": "1891e3eebada749ca13294ec1abb4462c75417628e006b2f479f464afb0f1b13",
+       "role": "model"
+      },
+      {
+       "path": "mmproj-model-f16.gguf",
+       "size": 899283104,
+       "sha256": "41578def81dbfd5c193f3b4633f9ab45e3c85f116442d6b2025464082f201d6d",
+       "role": "projector"
+      }
+     ],
+     "model_bytes": 37801096416,
+     "total_bytes": 38700379520,
+     "needs_compat_bf16": false,
+     "compat_tensors": 0,
+     "tested": "header",
+     "experts_gib": null,
+     "bits_per_weight": 8.5,
+     "ram": {
+      "gb": 52,
+      "min_gb": null,
+      "min_vram_gb": null,
+      "source": {
+       "en": "docs/QWEN36.md: the same size and quantisation as Unsloth's Qwen3.6 Q8_0",
+       "it": "docs/QWEN36.md: stessa misura e quantizzazione del Q8_0 Qwen3.6 di Unsloth"
+      }
+     },
+     "tip": {
+      "en": "Q8_0: Abliterated Qwen3.6; 8.50 bits per weight on the experts; closeness to the full model not measured.",
+      "it": "Q8_0: Qwen3.6 abliterato; 8,50 bit per peso negli esperti; vicinanza al modello completo non misurata."
+     },
+     "about": {
+      "en": "The routed experts, which hold most of the weights, are stored at 8.50 bits per weight (gate and up: Q8_0; down: Q8_0). The attention uses Q8_0, the output head Q8_0 and the token embedding Q8_0; the whole file averages 8.52 bits per weight. How close it is to the full model is not measured. RAM: about 52 GB (docs/QWEN36.md: the same size and quantisation as Unsloth's Qwen3.6 Q8_0). Compatibility: verified on the file header, not yet run on a GPU.",
+      "it": "Gli esperti instradati, che contengono la maggior parte dei pesi, sono memorizzati a 8,50 bit per peso (gate e up: Q8_0; down: Q8_0). L'attenzione usa Q8_0, la testa di uscita Q8_0 e l'embedding dei token Q8_0; l'intero file ha in media 8,52 bit per peso. La vicinanza al modello completo non è misurata. RAM: circa 52 GB (docs/QWEN36.md: stessa misura e quantizzazione del Q8_0 Qwen3.6 di Unsloth). Compatibilità: verificata sull'intestazione del file, non ancora provata su una GPU."
+     }
+    }
+   ]
+  }
+ ]
+}

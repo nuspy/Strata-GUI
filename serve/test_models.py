@@ -250,8 +250,9 @@ class Scan(Base):
         self.assertFalse(M.expert_supported(10, 20, 2560, 640))         # Q2_K gate/up
         self.assertFalse(M.expert_supported(11, 20, 2560, 640))         # Q3_K
         self.assertFalse(M.expert_supported(18, 23, 2560, 640))         # IQ4_XS down: 640 is not whole 256-blocks
-        self.assertFalse(M.expert_supported(14, 20, 2560, 640))         # Q6_K: only with STRATA_Q6K_EXPERTS
-        self.assertTrue(M.expert_supported(14, 20, 2560, 640, q6k=True))
+        self.assertTrue(M.expert_supported(14, 20, 2560, 640))          # Q6_K gate/up: CMakeLists.txt:83 builds it by default
+        self.assertFalse(M.expert_supported(18, 14, 2560, 640))         # Q6_K down: 640 is not whole 256-blocks either
+        self.assertTrue(M.expert_supported(14, 14, 2048, 512))          # Qwen3.6's 512-wide experts take a Q6_K down
 
     def test_engine_settings_and_plan_figures(self):
         fake_root(self.root, self.fx)

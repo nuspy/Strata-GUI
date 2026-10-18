@@ -149,6 +149,36 @@ START-HERE.bat --setup --family unsloth --model UD-Q5_K_XL
 For **OrcaRouter's Flash-Next Uncensored IQ3_XXS**, see the [manual compatibility setup](ORCA.md). It needs an
 explicit packing conversion and is not an installer menu option.
 
+### Downloading from the page: the model catalog
+
+The Loader's models page can download a short, hand-picked list of models (`serve/model_catalog.json`, written by
+`tools/build_model_catalog.py` from a survey of each repository's files and GGUF headers; nothing is looked up on the
+Hub, so a file that is not in the catalog is not offered). Each size is downloaded into
+`<models folder>/<model>/<size>/`, every file from a pinned revision and checked against its SHA-256: it is fetched into
+`<file>.part` (a cancel or a lost connection resumes from there), then renamed with a `<file>.done` mark that holds
+`sha256 <hex>`, the same mark `setup.py` writes, and a file with the wrong hash is deleted. A file the models folder already
+holds under another name (same size and hash: SC117's second file is ISTA's) is hard-linked, not downloaded again. One download
+runs at a time, and it first checks the free disk (what is left to fetch plus 2 GiB).
+
+What each entry says is limited to what a repository's own README and this project's docs measure; where nothing is
+measured the text says so. **Level of proof:** `run` is only what setup installs and the docs measured (and OrcaRouter's
+IQ3_XXS, validated with smoke tests in [ORCA.md](ORCA.md)); every other file is `header`: its GGUF header passes the
+engine's load rules, and no GPU run has been made with it. Each entry shows the licence the repository declares and,
+separately, the base model's.
+
+| Entry | Files | Notes |
+| --- | --- | --- |
+| Qwen3.8-Flash-Next, Coder, Swift 1.5, Unsloth's UD-IQ4_XS to Q8_0 | what setup installs | `run` |
+| SC117 abliterated, SC117 Swift 1.5 abliterated | 4 and 3 sizes | 144 tensors swapped in ISTA's / UkisAI's files; they ship a ready MTP runtime (0.77 GB, byte-identical to the one `Prepare` builds from a 5.5 GB download), which goes to `mtp/rt` unless the engine already has one |
+| OrcaRouter Uncensored (IQ3_XXS, IQ4_XS, Q4_K_M) | gated repository | needs `HF_TOKEN` (or the Hugging Face CLI's token) and the terms accepted on its page; the token is sent to huggingface.co only |
+| Qwen3.6-35B-A3B (Unsloth), Qwen3.8-35B-A3B Distill (a community distill of Qwen3.6, Q8_0), Heretic and huihui abliterations (Qwen3.6) | single files | run on the engine's own path for Qwen3.6, started from setup, not from the Loader |
+| NVFP4 | - | listed, installed with `setup` only |
+
+The Loader scan (`serve/models.py`) reads these files too: a `qwen35moe` file whose header passes the engine's rules is
+**"setup"** (runs with setup / Avvia), a status of its own next to "ready", "prepare" and "incompatible": it has no pack and
+no separate MTP draft, and is never offered to load, prepare or serve from the Loader. Q6_K experts are no longer refused:
+the kernels are built by default (`CMakeLists.txt`, `STRATA_Q6K_EXPERTS` ON).
+
 ## Adding or switching models
 
 You can add another model any time with `SETUP.bat` (the same as `START-HERE.bat --setup`; on Linux

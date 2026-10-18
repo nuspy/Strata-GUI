@@ -5881,7 +5881,7 @@ def make_handler(svc: Service):
                     self._config_get()
                 return
             if path in ("/loader", "/loader/status", "/loader/profiles", "/loader/models", "/loader/models/job",
-                        "/loader/wizard"):
+                        "/loader/wizard", "/loader/catalog", "/loader/download"):
                 if self._authorized() and self._loopback():   # the Loader view (serve/loader_api.py): this PC only
                     from serve import loader_api
                     if path == "/loader":
@@ -5892,6 +5892,10 @@ def make_handler(svc: Service):
                         self._json(*loader_api.models_view(svc))
                     elif path == "/loader/models/job":
                         self._json(200, loader_api.models_job())
+                    elif path == "/loader/catalog":         # the curated models the page can download
+                        self._json(*loader_api.catalog_view(svc))
+                    elif path == "/loader/download":        # the download job
+                        self._json(200, loader_api.download_view())
                     elif path == "/loader/wizard":          # the configuration wizard: this PC, its proposal
                         self._json(*loader_api.wizard_view(svc))
                     else:
@@ -6018,7 +6022,7 @@ def make_handler(svc: Service):
                 self._config_post()
                 return
             if path in ("/loader/predict", "/loader/apply", "/loader/calibrate", "/loader/profiles", "/loader/models",
-                        "/loader/safe", "/loader/wizard", "/presets", "/chat/fit", "/lang", "/prefs"):
+                        "/loader/safe", "/loader/wizard", "/loader/download", "/presets", "/chat/fit", "/lang", "/prefs"):
                 self._loader_post(path)
                 return
             if path in ("/unload", "/load") and not self._control_body():
@@ -6400,6 +6404,9 @@ def make_handler(svc: Service):
                 return
             if path == "/loader/safe":
                 self._json(*loader_api.safe_post(svc, req))
+                return
+            if path == "/loader/download":
+                self._json(*loader_api.download_post(svc, req))
                 return
             if path == "/loader/wizard":
                 self._json(*loader_api.wizard_post(svc, req))

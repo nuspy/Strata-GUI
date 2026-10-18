@@ -129,7 +129,7 @@ def model_of(cfg: dict, form: dict) -> dict | None:
     if rec is None:
         raise L.LoaderError("model", f"{Path(want).name} is not in the models folder",
                             f"{Path(want).name} non è nella cartella dei modelli")
-    if rec["status"] == "incompatible":
+    if rec["status"] in ("incompatible", "setup"):       # "setup": its own engine path, started from setup's run config
         raise L.LoaderError("model", f"{rec['name']}: {rec['reason']['en']}", f"{rec['name']}: {rec['reason']['it']}")
     return rec
 
@@ -293,6 +293,11 @@ def models_listing(cfg: dict | None, force: bool = False) -> dict:
         out = {"dir": M.models_dir(), "dir_set": bool(M.models_dir()), "dir_ok": False, "models": [], "others": [],
                "suggestions": M.suggestions(), "dir_error": M.msg(f"the scan failed: {e}", f"la scansione non è riuscita: {e}")}
     out["job"] = M.job_state()
+    try:                                                 # which catalog size each model is (the page's tooltip), if any
+        from serve import model_catalog as MC   # noqa: PLC0415
+        out["models"] = [{**r, "catalog": MC.match_model(r)} for r in out.get("models", [])]
+    except (OSError, ValueError):
+        pass
     return out
 
 
@@ -344,6 +349,40 @@ def models_post(svc, req: dict) -> tuple[int, dict]:
     return 400, {"error": {"type": "invalid_request_error",
                            "message": "action: set_dir, rescan, prepare, cancel or set_default_model",
                            "message_it": "action: set_dir, rescan, prepare, cancel o set_default_model"}}
+
+
+# ------------------------------------------------------------------------------------------------ the model catalog
+def catalog_view(svc) -> tuple[int, dict]:
+    """GET /loader/catalog: the curated catalog (serve/model_catalog.py) with, per size, what is on the disk, whether it fits
+    this PC (informational) and whether it can be downloaded now; the download job."""
+    from serve import model_catalog as MC   # noqa: PLC0415
+    try:
+        return 200, MC.view()
+    except (OSError, ValueError) as e:
+        return 500, {"error": {"type": "server_error", "message": f"the catalog cannot be read: {e}",
+                               "message_it": f"il catalogo non si può leggere: {e}"}}
+
+
+def download_view() -> dict:
+    """GET /loader/download: the download job (phase idle | running | done | error | cancelled, bytes, files, speed, ETA)."""
+    from serve import model_catalog as MC   # noqa: PLC0415
+    return {"job": MC.job_state()}
+
+
+def download_post(svc, req: dict) -> tuple[int, dict]:
+    """POST /loader/download {action: start, id, variant} | {action: cancel}."""
+    from serve import model_catalog as MC   # noqa: PLC0415
+    action = req.get("action")
+    if action == "start":
+        def done() -> None:
+            M.invalidate()
+            if getattr(svc, "model_catalog", None) is not None:
+                svc.model_catalog.invalidate()           # GET /v1/models scans the folder again
+        return MC.start(req.get("id"), req.get("variant"), on_done=done)
+    if action == "cancel":
+        return MC.cancel()
+    return 400, {"error": {"type": "invalid_request_error", "message": "action: start (id, variant) or cancel",
+                           "message_it": "action: start (id, variant) o cancel"}}
 
 
 def status(svc) -> dict:

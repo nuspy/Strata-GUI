@@ -69,6 +69,9 @@ HF_REVISIONS = {
     "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF": "5348543e0147355ac9cbcb031184a3546350988e",  # 2026-09-29
     "unsloth/Qwen3.8-Flash-Next-GGUF": "38bb39ee97821de2c9009abb7e93950eec396e66",                   # 2026-09-30
     "unsloth/Qwen3.6-35B-A3B-MTP-GGUF": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d",                  # 2026-10-12
+    # the revisions whose GGUF headers were read (tools/build_model_catalog.py's survey, 2026-10-17)
+    "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF": "b1f9d1dcc3de8aa867669b0ab919384aeeb9b8d5",             # 2026-10-17
+    "llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF": "fa96dc904fe4dafb415ca707afab30aee2d2e703",  # 2026-10-17
 }
 
 
@@ -435,6 +438,19 @@ QWEN36_FILES = {
     "Qwen3.6-35B-A3B-Q8_0.gguf": (37801097504, "c1283d8b80c3e38b2735ddbc9766d3b3126f44d6c484be419d4e101d09a76131"),
     "mmproj-F16.gguf": (899283584, "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"),
 }
+# Community files of the same engine path (qwen35moe), added from a survey of their GGUF headers (2026-10-17): header-compatible
+# with the engine's load rules (serve/models.py check_qwen35moe repeats them), NOT run on a GPU by this project.  Only Q8_0 is
+# listed: llama.cpp's smaller quantizations store ssm_alpha / ssm_beta quantized, which the engine refuses; the RAM of Q8_0 is
+# the Unsloth Q8_0's (the same size and quantization, docs/QWEN36.md).  The image encoder is Unsloth's pinned mmproj-F16.gguf
+# (the Distill's own mmproj has the same 334 tensor names, shapes and types).
+QWEN38_DISTILL_FILES = {
+    "Qwen3.8-35B-A3B-Q8_0.gguf": (37802149536, "7d986d310e686a91cb514cdd819719b4f80ace899c9aaad7bfccfdf4670a9bb3"),
+    "mmproj-F16.gguf": QWEN36_FILES["mmproj-F16.gguf"],
+}
+QWEN36_HERETIC_FILES = {
+    "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-Q8_0.gguf": (37802153120, "1ff6bf984ddfaa13a4d15b51f6edf73ea49fda76566448559299b93de511614d"),
+    "mmproj-F16.gguf": QWEN36_FILES["mmproj-F16.gguf"],
+}
 OWN_PATH_FAMILIES = {
     "qwen36": {"title": "Qwen3.6-35B-A3B", "by": "Qwen; GGUFs with the MTP layer by Unsloth", "arch": "qwen35moe",
                "about": "35B mixture of experts with 3B active (256 experts, top-8): a smaller cousin of "
@@ -456,7 +472,34 @@ OWN_PATH_FAMILIES = {
                # pictures: Unsloth's mmproj (the same projector family as Flash-Next's: qwen3vl_merger) through
                # strata-vision; a parallel slot's session: its KV cache (kv_bytes_per_token) and the recurrent state of
                # the 30 GDN layers (state_gb)
-               "vision": True, "state_gb": 0.07}
+               "vision": True, "state_gb": 0.07},
+    "qwen38distill": {"title": "Qwen3.8-35B-A3B Distill", "by": "empero-ai (a community distill of Qwen3.6-35B-A3B, not an official Qwen3.8)",
+                      "arch": "qwen35moe",
+                      "about": "Qwen3.6-35B-A3B fine-tuned on traces of Qwen3.8 models: shorter answers, may loop on long greedy "
+                               "generations (its README); header-compatible, not run on a GPU by this project",
+                      "hf": hf("empero-ai/Qwen3.8-35B-A3B-Distill-GGUF"), "file": "Qwen3.8-35B-A3B-{q}.gguf", "tag": "qwen38distill-",
+                      "mmproj_hf": hf("unsloth/Qwen3.6-35B-A3B-MTP-GGUF"), "mmproj": "mmproj-F16.gguf",
+                      "name": "qwen3.8-35b-a3b-distill",
+                      "license": "apache-2.0 as the repository declares it: https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF "
+                                 "(its base model, Qwen3.6-35B-A3B: Apache 2.0, https://huggingface.co/Qwen/Qwen3.6-35B-A3B)",
+                      "models": {"Q8_0": {"about": "8-bit, the only size the engine accepts (the smaller ones store ssm_alpha/ssm_beta quantized)",
+                                          "ram_gb": 52}},
+                      "sha256": QWEN38_DISTILL_FILES, "kv_bytes_per_token": 11 * 2 * 256 * 2 * 4, "mtp": 2, "vision": True,
+                      "state_gb": 0.07},
+    "qwen36heretic": {"title": "Qwen3.6-35B-A3B uncensored (Heretic)", "by": "llmfan46",
+                      "arch": "qwen35moe",
+                      "about": "Qwen3.6-35B-A3B with refusals removed (Heretic ablation, MTP layer kept); 10/100 refusals vs 83/100 by "
+                               "its authors on the BF16 model; header-compatible, not run on a GPU by this project",
+                      "hf": hf("llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF"),
+                      "file": "Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-{q}.gguf", "tag": "qwen36heretic-",
+                      "mmproj_hf": hf("unsloth/Qwen3.6-35B-A3B-MTP-GGUF"), "mmproj": "mmproj-F16.gguf",
+                      "name": "qwen3.6-35b-a3b-heretic",
+                      "license": "apache-2.0 as the repository declares it: https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF "
+                                 "(its base model, Qwen3.6-35B-A3B: Apache 2.0, https://huggingface.co/Qwen/Qwen3.6-35B-A3B)",
+                      "models": {"Q8_0": {"about": "8-bit (its Q5_K_M and Q6_K pass the engine's header rules too, but their RAM is not "
+                                                   "measured, so setup does not offer them)", "ram_gb": 52}},
+                      "sha256": QWEN36_HERETIC_FILES, "kv_bytes_per_token": 11 * 2 * 256 * 2 * 4, "mtp": 2, "vision": True,
+                      "state_gb": 0.07}
 }
 PREVIEW_FAMILIES = OWN_PATH_FAMILIES             # the earlier name (tools and tests that import it)
 # EXPERIMENTAL, off by default (setup asks): a control vector shipped with the repository, see its README
