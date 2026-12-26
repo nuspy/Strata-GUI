@@ -8126,8 +8126,14 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
     }
 #endif
     for (SessionState* x : slots) {
+        // a slot with fewer cells (--side-context) is fine when its indexer has the rows the windows score
+        const auto rows_ok = [&] {
+            for (int64_t j = 0; j < x->qsa_alloc; ++j)
+                if (x->qsa_states[x->qsa_ord0 + j].idx_pooled_rows < ss_->qsa_states[ss_->qsa_ord0 + j].idx_pooled_rows) return false;
+            return true;
+        };
         if (x == nullptr || x->layer_lo != ss_->layer_lo || x->layer_hi != ss_->layer_hi ||
-            x->max_cells != ss_->max_cells || x->gdn_ord0 != ss_->gdn_ord0 || x->qsa_ord0 != ss_->qsa_ord0) {
+            x->max_cells > ss_->max_cells || (x->max_cells < ss_->max_cells && (x->qsa_alloc != ss_->qsa_alloc || !rows_ok())) || x->gdn_ord0 != ss_->gdn_ord0 || x->qsa_ord0 != ss_->qsa_ord0) {
             err = "verify: a slot's session is not carved like the stage's own (layer range, context)";
             return false;
         }

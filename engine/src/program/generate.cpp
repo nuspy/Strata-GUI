@@ -252,6 +252,7 @@ using DraftReady = DraftControl::Readiness;
 #include <io.h>
 
 #include "strata/platform/commit.hpp"
+#include "strata/platform/vram_backing.hpp"
 #else
 #include <unistd.h>
 #include <cerrno>
@@ -1270,6 +1271,11 @@ struct Options {
     /// `VRAM <reserve_mib>` command can give part of it back to other programs and take it again.  Off: one cudaMalloc.
     bool vram_elastic = false;
     int64_t vram_segment_mib = 512;
+    /// TaDaMoo: Windows charges every GPU allocation to the commit limit (RAM + page file) as well.  --serve gives that charge back
+    /// for what stays in VRAM (strata/platform/vram_backing.hpp); --keep-vram-commit leaves it.
+    bool release_vram_commit = true;
+    /// --side-context N (TaDaMoo): the last --batch slot is the technical session, with N cells of its own instead of --max-context.
+    int64_t side_context = 0;
     /// `--vram-reserve-later-mib N`: the reserve on a layer split's later cards (default: the same as the first).
     /// A card that drives no display needs less than the one the monitors are on.
     int vram_reserve_later_mib = -1;
@@ -1665,6 +1671,10 @@ void usage() {
                  "  --vram-elastic       --serve (#533, opt-in, NVIDIA): the expert cache in segments (--vram-segment-mib,\n"
                  "                       default 512), so the command `VRAM <reserve_mib>` (the server's POST /v1/vram) can\n"
                  "                       give VRAM back to other programs between requests and take it back later\n"
+                 "  --side-context N     with --batch: the last slot is a technical session with a context of N tokens of its\n"
+                 "                       own (rounded up to 256), so it takes less VRAM than a full slot (INFO side_slot)\n"
+                 "  --keep-vram-commit   --serve on Windows: keep the commit (RAM + page file) charged for what is in VRAM;\n"
+                 "                       by default it is given back once the model is loaded and between requests\n"
                  "  --batch N / --slots N  --serve (opt-in): up to N requests decode together in batch slots (2..8\n"
                  "                       normally; --batch-mtp waves more through eight-row windows),\n"
                  "                       each slot with its own session (VRAM like the main one); docs/BATCHING.md\n"
@@ -4673,11 +4683,13 @@ int main(int argc, char** argv) {
         else if (a == "--no-split-rows") o.no_split_rows = true;
         else if (a == "--no-prefill-borrow") o.no_prefill_borrow = true;
         else if (a == "--vram-elastic") o.vram_elastic = true;
+        else if (a == "--keep-vram-commit") o.release_vram_commit = false;
         else if (a == "--vram-segment-mib") o.vram_segment_mib = std::atoll(next("--vram-segment-mib"));
         else if (a == "--prefill-until") o.prefill_until = std::atoll(next("--prefill-until"));
         else if (a == "--dump-final-r") o.dump_final_r = next("--dump-final-r");
         else if (a == "--spec") o.spec = std::atoi(next("--spec"));
         else if (a == "--batch") o.batch = std::atoi(next("--batch"));
+        else if (a == "--side-context") o.side_context = std::atoll(next("--side-context"));
         else if (a == "--slots") o.batch = std::atoi(next("--slots"));   // the same as --batch
         else if (a == "--trim-stage-weights") { o.trim_stage_weights = true; o.trim_stage_flag = 1; }
         else if (a == "--batch-groups") {
@@ -10150,6 +10162,9 @@ int main(int argc, char** argv) {
         o.batch = asked;
         return n;
     };
+    int64_t side_cells = 0;   // --side-context: the technical session's cells; side_slot: its slot, -1 = none
+    int side_slot = -1;
+    bool side_small = false;  // its sessions are allocated at side_cells
     std::vector<std::vector<std::unique_ptr<strata::core::SessionState>>> bslot_ss;
     std::vector<std::vector<void*>> bslot_bufs;
     if (o.batch != 0) {
@@ -10253,6 +10268,12 @@ int main(int argc, char** argv) {
     if (o.batch > 0) {
         bslot_ss.resize(1 + stages.size());
         bslot_bufs.resize(1 + stages.size());
+        // --side-context.  With a pool the slots share, elastic slot K/V or direct slots every slot is sized alike (and backed as it
+        // grows): the technical session then has its limit only, and its memory stays small because it never holds more.
+        if (o.side_context > 0 && o.batch >= 2) {
+            side_cells = std::min<int64_t>(o.max_context, std::max<int64_t>(1024, (o.side_context + 255) / 256 * 256));
+            side_small = side_cells < o.max_context && !(ss.shared_kv && ss.shared_kv->arena) && !slot_kv_elastic && !batch_direct_slot;
+        }
         int fit = o.batch;   // the slots every stage could carve
         // The slots' host side.  With KV streaming every session keeps its whole K/V in pinned RAM (11 GiB a
         // conversation over both stages at a 1M context), and nothing checked that the slots' copies fit: --batch 4 at
@@ -10539,7 +10560,16 @@ int main(int argc, char** argv) {
             for (int b = 0; b < fit; ++b) {
                 auto u = std::make_unique<strata::core::SessionState>();
                 void* buf = nullptr;
-                if (cudaMalloc(&buf, bytes) != cudaSuccess || strata::core::session_init(g, o.max_context, K, buf, *u, lo, hi, slot_cfg_ptr) == 0) {
+                // the technical session (--side-context): the last slot asked for, with its own smaller context
+                const bool side = side_small && b == o.batch - 1;
+                const int64_t cells = side ? side_cells : o.max_context;
+                if (side) strata::core::qsa_set_index_rows_floor(main_k.qsa_states ? main_k.qsa_states[main_k.qsa_primary()].idx_pooled_rows : 0);
+                const uint64_t bytes_b = side ? strata::core::session_bytes(g, cells, K, lo, hi, slot_cfg_ptr) : bytes;
+                const bool made = cudaMalloc(&buf, bytes_b) == cudaSuccess && strata::core::session_init(g, cells, K, buf, *u, lo, hi, slot_cfg_ptr) != 0;
+                strata::core::qsa_set_index_rows_floor(0);
+                if (side && made) std::fprintf(stderr, "strata generate: --side-context: slot %d has %lld cells, %.1f MiB (a full slot takes %.1f MiB)\n",
+                                               b, (long long) cells, (double) bytes_b / 1048576.0, (double) bytes / 1048576.0);
+                if (!made) {
                     strata::core::session_release(*u);
                     cudaGetLastError();
                     if (buf != nullptr) cudaFree(buf);
@@ -10622,6 +10652,7 @@ int main(int argc, char** argv) {
             }
             o.batch = 0;
         } else {
+            const int slots_asked = o.batch;
             const int n = slots_in_windows(fit);   // (the slots that fit are held to kVerifyMaxT rows per group too)
             if (n < fit) {
                 std::fprintf(stderr, "strata generate: WARNING: --batch: %d slot sessions fit, and a batch window holds "
@@ -10630,6 +10661,8 @@ int main(int argc, char** argv) {
                 fit = n;
             }
             o.batch = fit;
+            if (side_cells > 0 && fit == slots_asked) side_slot = fit - 1;
+            else if (side_cells > 0) std::fprintf(stderr, "strata generate: WARNING: --side-context is off: its slot did not fit\n");
             resolve_groups_auto();   // (the slots that fit may not be the ones asked for)
             if (o.batch_groups > 1 && o.batch % o.batch_groups != 0) o.batch_groups = 1;
             // the sessions' VRAM is the expert cache's: say what it costs (docs/BATCHING.md has the measured trade)
@@ -21854,6 +21887,7 @@ int main(int argc, char** argv) {
                         (long long) strata::prefill::Prefill::stream_all_min_tokens(),
                         strata::prefill::Prefill::pipe_setting(),
                         o.batch > 0 ? (" batch_slots=" + std::to_string(o.batch) +
+                                       (side_slot >= 0 ? " side_slot=" + std::to_string(side_slot) + " side_context=" + std::to_string(side_cells) : std::string()) +
                                        " slot_cache=" + std::to_string(o.prompt_cache > 0 ? 1 : 0) +
                                        " batch_groups=" + std::to_string(o.batch_groups) +
 #ifdef STRATA_WITH_LOOP
@@ -22047,7 +22081,36 @@ int main(int argc, char** argv) {
             if (cudaGetDevice(&rdev) == cudaSuccess && strata::core::conversation_copy_stream_prewarm(rdev))
                 std::fprintf(stderr, "strata serve: conversation copy stream ready on GPU %d before the first request\n", rdev);
         }
-        std::printf("READY %lld stop hold holdb\n", (long long) o.max_context);   // "stop": this engine honours STOP; "hold": GEN hold=N:ID; "holdb": the --batch slots end at the hold too (BDONE hold)
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
+        const bool commit_sweeps = o.release_vram_commit && strata::platform::vram_backing_supported();
+#else
+        const bool commit_sweeps = false;   // WDDM's charge was measured with CUDA only
+#endif
+        size_t commit_swept_used = 0;       // the VRAM in use at the last sweep
+        // Walks the address space, so only when the card holds more than at the last sweep; a lend lowers the mark, so the
+        // segments a later grow maps are swept too.
+        auto vram_commit_sweep = [&](bool first) {
+            if (!commit_sweeps) return;
+            size_t free_b = 0, total_b = 0;
+            if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) { (void) cudaGetLastError(); return; }
+            const size_t used = total_b - free_b;
+            const bool more = used > commit_swept_used;
+            commit_swept_used = used;
+            if (!more && !first) return;
+            const strata::platform::BackingSweep s = strata::platform::release_vram_backing();
+            if (first || s.released_bytes >= (64ull << 20))
+                std::fprintf(stderr, "strata serve: VRAM commit: %.2f GiB given back (%.2f GiB in all, %.2f GiB kept%s)\n",
+                             (double) s.released_bytes / 1073741824.0, (double) s.total_released / 1073741824.0,
+                             (double) s.kept_bytes / 1073741824.0, s.evictions ? ", the driver moved memory out of VRAM" : "");
+        };
+        if (commit_sweeps) {
+            std::string why;
+            if (!strata::platform::restore_vram_backing_on_suspend(why))
+                std::fprintf(stderr, "strata serve: %s; a sleep of the PC may lose the VRAM\n", why.c_str());
+            vram_commit_sweep(true);
+        }
+        // "sleep": SLEEP and WAKE (below) work: the expert cache is in segments
+        std::printf("READY %lld stop hold holdb%s\n", (long long) o.max_context, xcache.segmented() ? " sleep" : "");   // "stop": this engine honours STOP; "hold": GEN hold=N:ID; "holdb": the --batch slots end at the hold too (BDONE hold)
         std::fflush(stdout);
         std::string line;
         int64_t rounds = 0;
@@ -22489,6 +22552,18 @@ int main(int argc, char** argv) {
                         "expert_cache_full_mib=%lld vram_free_mib=%lld prompt_chunk=%lld%s\n", reserve,
                         sum_slots, sum_full, (long long) (sum_mapped >> 20), (long long) (sum_bytes >> 20),
                         (long long) (free_b >> 20), (long long) o.prefill_chunk, extra.c_str());
+            return true;
+        };
+        // ---- TaDaMoo: SLEEP and WAKE, between requests.  SLEEP is a VRAM whose reserve is the whole card: the expert cache goes to
+        // its smallest size and every expert it gives up keeps its RAM copy.  WAKE grows it back to the reserve in force before.
+        // Both answer with vram_command's one VRAM line.  A request while asleep runs with the small cache.
+        long long vram_reserve_now = o.vram_reserve_mib;   // the reserve of the last VRAM that worked
+        bool vram_asleep = false;
+        auto sleep_command = [&](bool down, std::string& e) -> bool {
+            if (down == vram_asleep) { e = down ? "SLEEP: asleep already" : "WAKE: not asleep"; return false; }
+            const long long reserve = down ? (long long) (int64_t{1} << 30) : vram_reserve_now;   // more MiB than any card has
+            if (!vram_command("VRAM " + std::to_string(reserve), e)) return false;
+            vram_asleep = down;
             return true;
         };
         // ---- --batch: the slots of the batch windows
@@ -26793,6 +26868,7 @@ int main(int argc, char** argv) {
             if (!batch_on() && !(piped && pipe_inflight()) && !strata::core::progress().busy.load()) {
                 pool_topup();
                 segpool_kick();
+                vram_commit_sweep(false);
             }
             if (batch_on() || (piped && pipe_inflight())) {
                 bool co_wait = false;
@@ -26859,7 +26935,22 @@ int main(int argc, char** argv) {
             if (line.rfind("VRAM", 0) == 0) {   // #533 (above): between requests, not a request
                 std::string verr;
                 if (batch_on()) verr = "VRAM: not while batch slots are decoding";
-                else vram_command(line, verr);
+                else if (vram_asleep) verr = "VRAM: the engine is asleep (WAKE first)";
+                else if (vram_command(line, verr)) {
+                    // `VRAM <reserve>` for every card is what a WAKE comes back to; bare: the start's; one card's own is not
+                    char* e1 = nullptr;
+                    const long long r = std::strtoll(line.c_str() + 4, &e1, 10);
+                    while (*e1 == ' ') ++e1;
+                    if (*e1 == '\0') vram_reserve_now = line.find_first_not_of(' ', 4) == std::string::npos ? o.vram_reserve_mib : r;
+                }
+                if (!verr.empty()) std::printf("ERR %s\n", verr.c_str());
+                std::fflush(stdout);
+                continue;
+            }
+            if (line == "SLEEP" || line == "WAKE") {
+                std::string verr;
+                if (batch_on()) verr = line + ": not while batch slots are decoding";
+                else sleep_command(line == "SLEEP", verr);
                 if (!verr.empty()) std::printf("ERR %s\n", verr.c_str());
                 std::fflush(stdout);
                 continue;
@@ -27531,6 +27622,11 @@ int main(int argc, char** argv) {
             }
             req_imgs.clear();
             if (geni && !o.vision) { std::printf("ERR this engine was started without --vision\n"); continue; }
+            if (side_slot >= 0 && admit_slot == side_slot && (n > side_cells - 8 || max_new > side_cells - 8 - n)) {
+                std::printf("ERR prompt (%lld tokens) + max_new (%lld) exceeds the technical session's context (%lld)\n", (long long) n,
+                            (long long) max_new, (long long) side_cells);
+                continue;
+            }
             // #6493: validate prompt + max_new before writing mrope_host (overflow-safe).
             if (n < 0 || max_new < 0 || o.max_context < 8 || n > o.max_context - 8 || max_new > o.max_context - 8 - n) {
                 std::printf("ERR prompt (%lld tokens) + max_new (%lld) exceeds the context (%lld)\n", (long long) n,

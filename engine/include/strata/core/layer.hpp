@@ -328,6 +328,9 @@ uint64_t qsa_kv_elastic_full_bytes();
 /// Per-slot elastic VMM K/V (STRATA_SLOT_KV_ELASTIC + #8782 expert-cache borrow/return): scoped around
 /// batch slot creation; keeps tiny scale tables non-VMM and allows 0 physical chunks when idle.
 void qsa_set_slot_kv_elastic(bool enabled, int64_t init_cells);
+/// TaDaMoo (--side-context): the least indexer rows a state sized from now on holds; 0 (default) = what its own cells need.  The batch
+/// windows score every slot over the main session's rows, so a slot with fewer cells keeps an index of the full size.
+void qsa_set_index_rows_floor(int64_t rows);
 bool qsa_slot_kv_elastic();
 /// Scoped around --batch slot creation so STRATA_E12_DECODE_HOST_FP32=2 moves only batch slots'
 /// FP32 idx_pooled to pinned host RAM while keeping the main prefill session's idx_pooled in VRAM.

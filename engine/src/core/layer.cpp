@@ -1092,6 +1092,7 @@ struct KvPlan {
     int mode = 0;
     int64_t pages = 0, slots = 0, pooled_rows = 0;
 };
+int64_t g_index_rows_floor = 0;   // qsa_set_index_rows_floor
 KvPlan kv_plan(const QsaShapes& s, int64_t max_cells, int64_t ring_cells, bool with_indexer = true) {
     // A/B only: STRATA_KV_RING_OFF keeps the drafter fully resident, STRATA_KV_MAIN_OFF the main layers
     static const bool ring_off = std::getenv("STRATA_KV_RING_OFF") != nullptr;
@@ -1099,7 +1100,8 @@ KvPlan kv_plan(const QsaShapes& s, int64_t max_cells, int64_t ring_cells, bool w
     const QsaKvPlan q = resolve_qsa_kv_plan(max_cells, s.page_size, s.idx_block, g_kv_resident,
                                             qsa_kv_resident_min(), ring_cells, ring_off, main_off,
                                             mtp_slim_enabled());
-    return KvPlan{q.mode, q.pages, q.slots, with_indexer ? q.pooled_rows : int64_t{2}};
+    const int64_t rows = q.pooled_rows > 2 ? std::max(q.pooled_rows, g_index_rows_floor) : q.pooled_rows;
+    return KvPlan{q.mode, q.pages, q.slots, with_indexer ? rows : int64_t{2}};
 }
 uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool hybrid, bool int8) {
     if (hybrid) {   // K8V4: the INT8 K half (codes + scales) plus the Q4_0 V half (kv_q4.hpp's rotation)
@@ -1113,6 +1115,7 @@ uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool hybrid, bool int8
 }
 }  // namespace
 
+void qsa_set_index_rows_floor(int64_t rows) { g_index_rows_floor = rows > 0 ? rows : 0; }
 void qsa_set_kv_resident(int64_t cells) { g_kv_resident = cells > 0 ? cells : 0; }
 int64_t qsa_kv_resident() { return g_kv_resident; }
 // The least KV window a streamed session keeps in VRAM (cells): 4096 (was 20480; a window of 4096 and of 8192 gave the same tokens as 20480 with the cache fixed and route tail

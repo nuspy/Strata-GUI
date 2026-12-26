@@ -377,6 +377,7 @@ from serve import runconfig  # noqa: E402
 from serve import expert_heat  # noqa: E402
 from serve import commit_limit  # noqa: E402
 from serve import oomd_pacer  # noqa: E402
+from serve import side_slot as technical  # noqa: E402
 from serve import lastrun  # noqa: E402
 from serve import hy4_kind  # noqa: E402
 from serve import hy4_dialect  # noqa: E402
@@ -1292,6 +1293,8 @@ class StrataEngine:
         groups_run = int(self.info.get("batch_groups") or groups)
         self.slot_gs = gs if groups > 1 and groups_run > 1 and not self.info.get("slot_read") else 0
         self.slot_q = [queue.Queue() for _ in range(self.batch)]
+        self.asleep = False                             # (a new engine process is awake)
+        self.side_slot, self.side_context = technical.of_info(self.info, self.batch)   # TaDaMoo: the technical session, if any
         self.slot_busy = [False] * self.batch
         # #1603: who owns a busy flag.  slot_claims: slots a request of this server picked or reserved and has not
         # given back; slot_releasing: slots handed to the background BDONE wait.  A busy slot in neither has no owner
@@ -1669,7 +1672,20 @@ class StrataEngine:
         with self._exclusive_control():
             return self._vram(reserve_mib, timeout, device)
 
-    def _vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None) -> dict:
+    asleep = False                      # TaDaMoo: SLEEP was answered (the expert cache is at its smallest)
+
+    def can_sleep(self) -> bool:
+        """The engine has the SLEEP and WAKE commands: started with --vram-elastic (INFO vram_elastic=1)."""
+        return bool((self.info or {}).get("vram_elastic"))
+
+    def sleep(self, wake: bool = False, timeout: float = 120.0) -> dict:
+        """SLEEP: the experts in VRAM go back to RAM, the conversation stays; WAKE: the cache grows back to what it was."""
+        with self._exclusive_control():
+            out = self._vram(None, timeout, command="WAKE" if wake else "SLEEP")
+            self.asleep = not wake
+            return out
+
+    def _vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None, command: str | None = None) -> dict:
         """#533: `VRAM <reserve_mib>` between requests (the caller holds the service's FIFO): the engine shrinks its
         expert cache until that much VRAM is free, or grows it back when more is free; None: back to the reserve it
         started with.  -> the engine's figures (expert_slots, expert_cache_mib, vram_free_mib, ...); raises ValueError
@@ -1679,7 +1695,7 @@ class StrataEngine:
         if device is not None and reserve_mib is None:   # per-GPU (#533): a device only makes sense with an explicit reserve.
             raise ValueError("VRAM with a device needs an explicit reserve_mib")
         cmd = "VRAM" + ("" if reserve_mib is None else f" {int(reserve_mib)}" + (f" {int(device)}" if device is not None else ""))
-        self.proc.stdin.write(cmd + "\n")
+        self.proc.stdin.write((command or cmd) + "\n")
         self.proc.stdin.flush()
         deadline = time.time() + timeout
         while True:
@@ -2522,7 +2538,7 @@ class StrataEngine:
         now = time.time()
         with self.slot_cv:
             return sum(1 for b in range(self.batch)
-                       if self.slot_busy[b] or now - self.slot_used[b] <= self.PARALLEL_STICKY_S) >= 2
+                       if self.slot_busy[b] or (b != self.side_slot and now - self.slot_used[b] <= self.PARALLEL_STICKY_S)) >= 2
 
     def _turn_in_slot(self, prompt: list[int]) -> bool:
         """This prompt is the next turn of a conversation a free slot holds, and several conversations are going on:
@@ -2531,7 +2547,7 @@ class StrataEngine:
             return False
         with self.slot_cv:
             agreed = {}
-            return any(not self.slot_busy[b] and self._slot_prefix(b, prompt, agreed) >= self.SLOT_PREFIX_MIN
+            return any(b != self.side_slot and not self.slot_busy[b] and self._slot_prefix(b, prompt, agreed) >= self.SLOT_PREFIX_MIN
                        for b in range(self.batch))
 
     INKLING_ROUTE_MIN = 32       # a held prefix shorter than this does not decide the slot
@@ -2609,6 +2625,8 @@ class StrataEngine:
         if not self.alive():
             raise EngineDied("the engine is unavailable; this request was not sent")
         born = self.gen                                 # the engine process this request is sent to
+        side, max_new = technical.route(self, len(ids), int(max_new), sampling, bool(embeddings or (sampling or {}).get("strata_hy4_images")))
+        cancel._strata_served = "side" if side else "main"
         hold = (sampling or {}).get(HOLD_KEY)           # the thinking budget's hold (P2b): the reasoning tokens left when this pass starts, and </think>'s id
         has_muse_images = bool(getattr(self, "muse_engine", False) and (sampling or {}).get("strata_hy4_images"))
         keys0 = self.sampling_keys({k: v for k, v in (sampling or {}).items() if k != HOLD_KEY},
@@ -2647,7 +2665,7 @@ class StrataEngine:
         yielded_legs = []    # prompt reads that gave way before producing output
         arrival = time.monotonic() if ADMIT_SHORT_FIRST > 0 else None
         ok = yield from self._take_control(cancel, len(prompt), new=True, arrival=arrival,
-                                           prompt=prompt if (COALESCE_PREFILL > 1 and not embeddings and not getattr(self, "muse_engine", False)) else None)
+                                           prompt=prompt if (COALESCE_PREFILL > 1 and not side and not embeddings and not getattr(self, "muse_engine", False)) else None)
         if not ok:
             self._release_preslot(cancel)
             return
@@ -2676,7 +2694,9 @@ class StrataEngine:
                     lines_q, sq = self.lines, self.slot_q           # (it holds no slot of the engine before: nothing to lose)
                 with self.slot_cv:
                     alone = not any(self.slot_busy) and self.waiting == 0
-                if has_muse_images:
+                if side:
+                    solo = False        # never the main sessions: a conversation is there
+                elif has_muse_images:
                     # Glimmer rejects image-bearing BGEN: block _may_go_solo() while draining active slots
                     # and holding ctl (preventing new BGEN admissions), then run an exclusive solo GEN.
                     if not image_drain_held:
@@ -2808,7 +2828,7 @@ class StrataEngine:
                                 raise QueueWaitExpired("the inference queue wait deadline expired; retry later")
                             patience = pick_t0 + self.OWN_SLOT_WAIT_S
                             with self.slot_cv:
-                                slot = self.pick_slot(prompt, patience_until=patience)
+                                slot = self.pick_slot(prompt, patience_until=patience, side=side)
                                 if slot is not None:
                                     self.slot_busy[slot] = True
                                     self.slot_claims.add(slot)
@@ -3014,7 +3034,7 @@ class StrataEngine:
                                 stop_sent = True
                             continue
                         yield t
-                        if not going_solo and not stop_sent and self._may_go_solo(int(max_new) - len(out), solo_again,
+                        if not side and not going_solo and not stop_sent and self._may_go_solo(int(max_new) - len(out), solo_again,
                                                                                   embeddings):
                             self._send_for(born, f"BSTOP {slot}")   # alone now: on with the drafts (below)
                             going_solo = True
@@ -3219,16 +3239,22 @@ class StrataEngine:
 
     OWN_SLOT_WAIT_S = 5.0     # Inkling: a pass that continues a slot's request (a thinking budget's second pass) waits this long for that slot to be released
 
+    side_slot: int | None = None    # TaDaMoo: the technical session's slot (serve/side_slot.py)
+    side_context = 0
+
     def drafter_in_slot_zero(self) -> bool:
         """Inkling-2-Mini started with its DSpark or DFlash 2 drafter (Qwen and every other engine: never; their slot choice is untouched).
         Both run through the engine's one drafter path, which exists only in slot 0; since the 0.2.23 lineup Control names the default one
         "dflash2" (drafting.engine_info), and the check for "dspark" alone silently turned the slot-0 preference off."""
         return bool(getattr(self, "inkling_engine", False) and (getattr(self, "info", None) or {}).get("drafting") in ("dspark", "dflash2"))
 
-    def pick_slot(self, prompt: list[int], patience_until: float | None = None) -> int | None:
+    def pick_slot(self, prompt: list[int], patience_until: float | None = None, side: bool = False) -> int | None:
         """A free slot for `prompt` (the caller holds slot_cv): the one whose held tokens are the longest start of the
         prompt (the engine then reads only the rest), else an empty one, else the one used longest ago - so the
-        conversations other slots hold stay for their next turns.  None: every slot is busy."""
+        conversations other slots hold stay for their next turns.  None: every slot is busy.  `side`: the technical
+        session's slot or None; every other request never gets that slot."""
+        if side:
+            return None if self.slot_busy[self.side_slot] else self.side_slot
         if patience_until is not None and getattr(self, "inkling_engine", False) and time.monotonic() < patience_until:
             # a second pass of a request (the thinking budget's wrap-up: the prompt plus what the first pass wrote plus the wrap-up) arrives while
             # the first pass's slot is still being released: it waits for that slot, instead of taking the only free one (the chat's) and wiping it
@@ -3236,7 +3262,7 @@ class StrataEngine:
                 sp = self.slot_prompt[b]
                 if self.slot_busy[b] and sp and len(prompt) > len(sp) and prompt[:len(sp)] == sp:
                     return None
-        free = [b for b in self.slot_order if not self.slot_busy[b]]
+        free = [b for b in self.slot_order if not self.slot_busy[b] and b != self.side_slot]
         if not free:
             return None
         gs = getattr(self, "slot_gs", 0)
@@ -4848,6 +4874,12 @@ def engine_args(cfg: dict, exe: str | None = None, *, announce: bool = True) -> 
             note += " and --vram-reserve-mib 700"
         print(f'[strata] the config has a "vision" section but no --vision in its args: {note} (run setup again with '
               "--vision to write them)", flush=True)
+    # TaDaMoo: "side_context": N - a technical session beside the conversations' slots, so one more slot than "parallel"
+    if isinstance(cfg.get("side_context"), int) and not isinstance(cfg["side_context"], bool) and cfg["side_context"] > 0 and "--side-context" not in args:
+        args += ["--side-context", str(cfg["side_context"])]
+        if not {"--batch", "--slots", "--parallel"} & set(args):
+            chats = cfg.get("parallel")
+            cfg = {**cfg, "parallel": (chats if isinstance(chats, int) and not isinstance(chats, bool) and chats > 1 else 1) + 1}
     if layer_split_of(cfg) and "--layer-split" not in args:
         args += ["--layer-split", layer_split_value(cfg)]
     # opt-in: an auto split runs on the first card alone when it holds every profiled expert and the KV
@@ -5492,6 +5524,7 @@ def vision_env(cfg: dict, env: dict, archs: dict[int, str] | None = None) -> dic
 
 
 def refuse_for_split(engine, req: dict) -> None:
+    technical.check(req, engine)
     hy4_kind.refuse(engine, req)
     inkling_kind.refuse(engine, req)
     ling32_kind.refuse(engine, req)
@@ -6505,6 +6538,30 @@ class Service:
 
     vram_wait_s = 300.0                                  # #533: how long POST /v1/vram waits for a running request
 
+    def sleep_control(self, wake: bool = False) -> str:
+        """TaDaMoo, POST /sleep and /wake: the engine gives its expert cache's VRAM to other programs (voice, pictures) and takes it back,
+        without a restart; the conversation stays.  -> "asleep", "awake" or "not loaded".  The next request wakes it by itself (load())."""
+        if not self.loaded():
+            return "not loaded"
+        if not getattr(self.engine, "can_sleep", lambda: False)():
+            raise ValueError("this engine cannot sleep: start it with --vram-elastic (\"vram_elastic\": true)")
+        if not self.fifo.acquire(timeout=self.vram_wait_s):
+            raise ModelBusy("a request is still running; try again when it has finished")
+        try:
+            self._sleep_locked(wake)
+        finally:
+            self.fifo.release()
+        return "awake" if wake else "asleep"
+
+    def _sleep_locked(self, wake: bool) -> None:
+        with self.sleep_lock:
+            if bool(getattr(self.engine, "asleep", False)) == wake:      # (asked for what it is already: nothing)
+                out = self.engine.sleep(wake=wake)
+                print(f"[strata] {'awake' if wake else 'asleep'}: {out.get('vram_free_mib')} MiB of VRAM free, expert cache "
+                      f"{out.get('expert_cache_mib')} of {out.get('expert_cache_full_mib')} MiB", flush=True)
+
+    sleep_lock = threading.RLock()
+
     def vram(self, reserve_mib: int | None, device: int | None = None) -> dict:
         """#533, POST /v1/vram: keep `reserve_mib` of VRAM free for other programs (None: the reserve the engine
         started with), applied between requests - a request that is running finishes first (up to wait_s).  Only an
@@ -6551,6 +6608,11 @@ class Service:
         # a request is on its way: the idle thread must not unload between this and the request's own start
         self.last_request_at = time.time()
         if self.loaded() and not self._vision_down():
+            if getattr(self.engine, "asleep", False):    # TaDaMoo: a request wakes a sleeping engine
+                try:
+                    self._sleep_locked(True)
+                except ValueError as e:                 # busy or no VRAM: it answers with the small cache, slower
+                    print(f"[strata] the engine stays asleep for this request: {e}", flush=True)
             return
         trace = getattr(self.request_trace, "record", None)
         waiting = time.perf_counter()
@@ -8761,6 +8823,8 @@ class Service:
         done = {"finish": finish, "completion_tokens": n, "reused": (timings or {}).get("cache_n", 0),
                 "timings": timings, "reasoning_tokens": thinking_n,
                 "reasoning_recoveries": recovery_count}
+        if (sampling or {}).get(technical.KEY) is not None:       # the request chose a slot: say which kind served it
+            done[technical.KEY] = getattr(cancel, "_strata_served", None) or "main"
         if stops is not None and stops.hit is not None:
             done["stop_sequence"] = stops.hit
             if finish == "length":
@@ -9028,6 +9092,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
                     last["usage"]["completion_tokens_details"].update(accepted_prediction_tokens=got["pred_accepted"], rejected_prediction_tokens=max(0, got["pred_drafted"] - got["pred_accepted"]))
             if x.get("timings"):
                 last["timings"] = x["timings"]          # llama.cpp's field: the speed its clients show
+            if x.get("cache_slot"):
+                last["cache_slot"] = x["cache_slot"]
             if x.get("rejected_tool_calls"):
                 last["strata_rejected_tool_calls"] = x["rejected_tool_calls"]     # #3796: only when a call was refused as undeclared
             if x.get("unread_tool_markup"):
@@ -9915,6 +9981,9 @@ def make_handler(svc: Service):
                     if not loaded and (svc.idle_unload_s or getattr(svc.engine, "unloaded", False)):
                         model["status"] = {"value": "unloaded"}   # like llama-server's router: listed, loads on use
                         loaded = True
+                    if getattr(svc.engine, "side_slot", None) is not None:     # TaDaMoo: the technical session has its own context
+                        model["side_slot"] = {"slot": svc.engine.side_slot, "context": svc.engine.side_context}
+                        model["meta"]["side_n_ctx"] = svc.engine.side_context
                     if svc.aliases:                       # #297: the aliases, and each one listed under its own id
                         model["aliases"] = list(svc.aliases)
                     data = [model, *({**model, "id": x, "alias_of": svc.model} for x in svc.aliases)]
@@ -10063,6 +10132,15 @@ def make_handler(svc: Service):
                             svc.fifo.release()
                         result = "loaded"
                     self._json(200, {"status": result, **svc.v1_status()})
+                    return
+                if path in ("/sleep", "/wake"):             # TaDaMoo: lend the expert cache's VRAM, take it back
+                    if not self._own_page("the model can be put to sleep or woken"):
+                        return
+                    try:
+                        self._json(200, {"status": svc.sleep_control(wake=path == "/wake"),
+                                         **({"vram": svc.engine.info.get("vram")} if svc.loaded() and svc.engine.info.get("vram") else {})})
+                    except EngineDied as e:
+                        self._json(503, {"error": {"type": "server_error", "message": str(e)}})
                     return
                 if path == "/v1/vram":                       # #533: give VRAM back to other programs, or take it
                     if not self._own_page("the VRAM reserve can be changed"):
